@@ -2,6 +2,7 @@ import logging
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from .models import HealthReport, Station
 
@@ -125,7 +126,29 @@ def create_health_report(validated_data):
         )
         return report, False
 
+    update_station_latest_state(station, report)
+
     return report, True
+
+
+def update_station_latest_state(station, report):
+    """
+    Point the station's current state at `report`, if it is newer than
+    what the station already has.
+
+    A single conditional UPDATE, so it is safe under concurrent ingestion:
+    PostgreSQL re-checks the WHERE clause after waiting on a row lock, so
+    the newest timestamp always wins and the state only moves forward.
+    """
+
+    Station.objects.filter(pk=station.pk).filter(
+        Q(latest_report_at__isnull=True) | Q(latest_report_at__lt=report.timestamp)
+    ).update(
+        latest_report=report,
+        latest_report_at=report.timestamp,
+        latest_score=report.hygiene_score,
+        latest_connectivity_status=report.connectivity_status,
+    )
 
 
 def get_hygiene_threshold():

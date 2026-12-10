@@ -118,6 +118,39 @@ def test_ingestion_requires_all_fields(api_client, make_payload, missing):
     assert missing in response.data
 
 
+# --- Stored current state ------------------------------------------------
+
+
+def test_station_state_tracks_newest_report(ingest):
+    ingest(timestamp="2026-12-10T10:00:00Z", latency_ms=45)
+    ingest(timestamp="2026-12-10T12:00:00Z", connectivity_status="offline")
+
+    station = Station.objects.get(station_id="CP-TEST-001")
+
+    assert station.latest_report_at.isoformat() == "2026-12-10T12:00:00+00:00"
+    assert station.latest_connectivity_status == "offline"
+    assert station.latest_score == station.latest_report.hygiene_score
+
+
+def test_late_older_report_does_not_replace_station_state(ingest):
+    newest = ingest(timestamp="2026-12-10T12:00:00Z")
+    ingest(timestamp="2026-12-10T09:00:00Z", connectivity_status="offline")
+
+    station = Station.objects.get(station_id="CP-TEST-001")
+
+    assert station.latest_report_id == newest.data["report_id"]
+    assert station.latest_connectivity_status == "online"
+
+
+def test_duplicate_does_not_change_station_state(api_client, make_payload, ingest):
+    first = ingest()
+    api_client.post(INGEST_URL, make_payload(latency_ms=999), format="json")
+
+    station = Station.objects.get(station_id="CP-TEST-001")
+
+    assert station.latest_report_id == first.data["report_id"]
+
+
 # --- Latest station health -------------------------------------------------
 
 
@@ -246,6 +279,8 @@ def test_metrics_empty_database(api_client):
 
     assert response.status_code == 200
     assert response.data == {
+        "total_stations": 0,
+        "offline_stations": 0,
         "total_reports": 0,
         "average_latency_ms": 0,
         "regional_metrics": [],
@@ -257,13 +292,23 @@ def test_metrics_overall_and_per_region(api_client, ingest):
     ingest(station_id="CP-2", region="us-west", latency_ms=200)
     ingest(station_id="CP-3", region="eu-central", latency_ms=60)
 
+    ingest(
+        station_id="CP-3",
+        region="eu-central",
+        latency_ms=60,
+        timestamp="2026-12-10T11:00:00Z",
+        connectivity_status="offline",
+    )
+
     response = api_client.get("/api/metrics/")
 
     assert response.status_code == 200
-    assert response.data["total_reports"] == 3
-    assert response.data["average_latency_ms"] == 120.0
+    assert response.data["total_stations"] == 3
+    assert response.data["offline_stations"] == 1
+    assert response.data["total_reports"] == 4
+    assert response.data["average_latency_ms"] == 105.0
     assert response.data["regional_metrics"] == [
-        {"region": "eu-central", "total_reports": 1, "average_latency_ms": 60.0},
+        {"region": "eu-central", "total_reports": 2, "average_latency_ms": 60.0},
         {"region": "us-west", "total_reports": 2, "average_latency_ms": 150.0},
     ]
 

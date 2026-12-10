@@ -1,12 +1,13 @@
 from django.views.generic import TemplateView
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .selectors import (
     get_health_metrics,
-    get_latest_station_report,
+    get_station_with_latest_report,
     get_unhealthy_stations,
 )
 from .serializers import (
@@ -68,21 +69,12 @@ class StationLatestHealthView(APIView):
         summary="Latest health status for a station",
     )
     def get(self, request, station_id):
+        station = get_station_with_latest_report(station_id)
 
-        report = get_latest_station_report(station_id)
+        if station is None:
+            raise NotFound("Station or health report not found.")
 
-        if report is None:
-            return Response(
-                {"error": "Station or health report not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        station = report.station
-        station.latest_report = report
-
-        serializer = StationHealthSerializer(station)
-
-        return Response(serializer.data)
+        return Response(StationHealthSerializer(station).data)
 
 
 class UnhealthyStationsView(APIView):

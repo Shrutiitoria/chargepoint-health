@@ -17,8 +17,30 @@ class Station(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # Current state, copied from the station's newest report on ingest.
+    # "Latest health" and "unhealthy stations" read these instead of
+    # searching the (much larger) report history. Only a report with a
+    # newer timestamp may replace them, so late, older reports can't.
+    latest_report = models.ForeignKey(
+        "HealthReport",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    latest_report_at = models.DateTimeField(null=True, blank=True)
+    latest_score = models.FloatField(null=True, blank=True)
+    latest_connectivity_status = models.CharField(max_length=10, blank=True, default="")
+
     class Meta:
         ordering = ["station_id"]
+        indexes = [
+            models.Index(fields=["latest_score"], name="station_latest_score_idx"),
+            models.Index(
+                fields=["latest_connectivity_status"],
+                name="station_latest_status_idx",
+            ),
+        ]
 
     def __str__(self):
         return self.station_id

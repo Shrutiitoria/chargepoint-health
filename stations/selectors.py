@@ -1,17 +1,18 @@
-from django.db.models import Avg, Count, OuterRef, Q, Subquery
+from django.db.models import Avg, Count, Q
 
 from .models import HealthReport, Station
 from .services import get_hygiene_threshold
 
 
-def get_latest_station_report(station_id):
+def get_station_with_latest_report(station_id):
     """
-    Return the latest health report for a station.
+    Return the station with its latest report loaded, or None if the
+    station is unknown or has no reports.
     """
 
     return (
-        HealthReport.objects.filter(station__station_id=station_id)
-        .order_by("-timestamp", "-id")
+        Station.objects.select_related("latest_report")
+        .filter(station_id=station_id, latest_report__isnull=False)
         .first()
     )
 
@@ -19,30 +20,19 @@ def get_latest_station_report(station_id):
 def get_unhealthy_stations(threshold=None):
     """
     Return stations whose latest report is offline or has
-    a hygiene score below the threshold.
+    a hygiene score below the threshold, worst score first.
+
+    Reads the station's stored current state, so the cost depends on the
+    number of stations, not on the size of the report history.
     """
 
     if threshold is None:
         threshold = get_hygiene_threshold()
 
-    latest_report = HealthReport.objects.filter(station=OuterRef("pk")).order_by(
-        "-timestamp", "-id"
-    )
-
-    return (
-        Station.objects.annotate(
-            latest_score=Subquery(latest_report.values("hygiene_score")[:1]),
-            latest_report_time=Subquery(latest_report.values("timestamp")[:1]),
-            latest_connectivity=Subquery(
-                latest_report.values("connectivity_status")[:1]
-            ),
-        )
-        .filter(
-            Q(latest_score__lt=threshold)
-            | Q(latest_connectivity=HealthReport.ConnectivityStatus.OFFLINE)
-        )
-        .order_by("latest_score", "station_id")
-    )
+    return Station.objects.filter(
+        Q(latest_score__lt=threshold)
+        | Q(latest_connectivity_status=HealthReport.ConnectivityStatus.OFFLINE)
+    ).order_by("latest_score", "station_id")
 
 
 def get_health_metrics():
@@ -60,7 +50,19 @@ def get_health_metrics():
         .order_by("station__region")
     )
 
+    stations = Station.objects.filter(latest_report__isnull=False).aggregate(
+        reporting=Count("id"),
+        offline=Count(
+            "id",
+            filter=Q(
+                latest_connectivity_status=HealthReport.ConnectivityStatus.OFFLINE
+            ),
+        ),
+    )
+
     return {
+        "total_stations": stations["reporting"],
+        "offline_stations": stations["offline"],
         "total_reports": overall["total_reports"],
         "average_latency_ms": round(overall["average_latency"], 2)
         if overall["average_latency"] is not None

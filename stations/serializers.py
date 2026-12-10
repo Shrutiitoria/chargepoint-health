@@ -90,20 +90,18 @@ class StationHealthSerializer(serializers.ModelSerializer):
 
     def get_latest_health(self, station) -> LatestHealthSerializer:
 
-        report = getattr(station, "latest_report", None)
-
-        if not report:
+        if station.latest_report is None:
             return None
 
-        return LatestHealthSerializer(report).data
+        return LatestHealthSerializer(station.latest_report).data
 
 
 class UnhealthyStationSerializer(serializers.ModelSerializer):
     hygiene_score = serializers.FloatField(source="latest_score")
 
-    connectivity_status = serializers.CharField(source="latest_connectivity")
+    connectivity_status = serializers.CharField(source="latest_connectivity_status")
 
-    last_report_time = serializers.DateTimeField(source="latest_report_time")
+    last_report_time = serializers.DateTimeField(source="latest_report_at")
 
     class Meta:
         model = Station
@@ -129,6 +127,8 @@ class RegionMetricsSerializer(serializers.Serializer):
 
 
 class HealthMetricsSerializer(serializers.Serializer):
+    total_stations = serializers.IntegerField()
+    offline_stations = serializers.IntegerField()
     total_reports = serializers.IntegerField()
     average_latency_ms = serializers.FloatField()
     regional_metrics = RegionMetricsSerializer(many=True)
