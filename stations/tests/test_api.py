@@ -29,6 +29,33 @@ def test_ingestion_reuses_existing_station(ingest):
     assert HealthReport.objects.count() == 2
 
 
+def test_duplicate_report_is_idempotent(api_client, make_payload, ingest):
+    first = ingest()
+
+    retry = api_client.post(INGEST_URL, make_payload(), format="json")
+
+    assert retry.status_code == 200
+    assert retry.data["duplicate"] is True
+    assert retry.data["report_id"] == first.data["report_id"]
+    assert first.data["duplicate"] is False
+    assert HealthReport.objects.count() == 1
+
+
+def test_duplicate_keeps_first_report(api_client, make_payload, ingest):
+    ingest(latency_ms=45)
+
+    api_client.post(INGEST_URL, make_payload(latency_ms=999), format="json")
+
+    assert HealthReport.objects.get().latency_ms == 45
+
+
+def test_same_timestamp_different_stations_are_not_duplicates(ingest):
+    ingest(station_id="CP-A")
+    ingest(station_id="CP-B")
+
+    assert HealthReport.objects.count() == 2
+
+
 def test_ingestion_stores_hygiene_score(ingest):
     ingest(
         station_id="CP-TEST-002",

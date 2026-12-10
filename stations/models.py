@@ -58,13 +58,18 @@ class HealthReport(models.Model):
         ordering = ["-timestamp"]
 
         indexes = [
-            models.Index(
-                fields=["station", "-timestamp"], name="station_timestamp_idx"
-            ),
             models.Index(fields=["timestamp"], name="health_timestamp_idx"),
         ]
 
         constraints = [
+            # One report per station per timestamp: retried or redelivered
+            # reports are recognised as duplicates instead of double-counted.
+            # Its index also serves "latest report for a station" lookups
+            # (PostgreSQL scans a b-tree in either direction).
+            models.UniqueConstraint(
+                fields=["station", "timestamp"],
+                name="unique_station_report_timestamp",
+            ),
             models.CheckConstraint(
                 condition=Q(latency_ms__gte=0), name="latency_non_negative"
             ),

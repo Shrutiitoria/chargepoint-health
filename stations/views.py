@@ -1,5 +1,5 @@
 from django.views.generic import TemplateView
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -23,24 +23,42 @@ from .services import create_health_report, get_hygiene_threshold
 class HealthReportIngestionView(APIView):
     @extend_schema(
         request=HealthReportSerializer,
-        responses={201: HealthReportCreatedSerializer},
+        responses={
+            201: HealthReportCreatedSerializer,
+            200: OpenApiResponse(
+                HealthReportCreatedSerializer,
+                description=(
+                    "Duplicate: a report for this station and timestamp was "
+                    "already stored. The stored report is returned unchanged."
+                ),
+            ),
+        },
         summary="Ingest a station health report",
+        description=(
+            "Idempotent per (station_id, timestamp), so stations can safely "
+            "retry. A new report returns 201; a repeat returns 200 with "
+            "`duplicate: true`."
+        ),
     )
     def post(self, request):
-
         serializer = HealthReportSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        report = create_health_report(serializer.validated_data.copy())
+        report, created = create_health_report(serializer.validated_data.copy())
 
         return Response(
             {
-                "message": "Health report received successfully",
+                "message": (
+                    "Health report received successfully"
+                    if created
+                    else "Duplicate report; already stored"
+                ),
                 "station_id": report.station.station_id,
                 "report_id": report.id,
                 "hygiene_score": report.hygiene_score,
+                "duplicate": not created,
             },
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
 

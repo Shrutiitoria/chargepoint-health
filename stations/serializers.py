@@ -52,6 +52,7 @@ class HealthReportCreatedSerializer(serializers.Serializer):
     station_id = serializers.CharField()
     report_id = serializers.IntegerField()
     hygiene_score = serializers.FloatField()
+    duplicate = serializers.BooleanField()
 
 
 class LatestHealthSerializer(serializers.ModelSerializer):

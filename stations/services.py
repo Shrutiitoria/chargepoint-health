@@ -1,7 +1,11 @@
+import logging
+
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from .models import HealthReport, Station
+
+logger = logging.getLogger(__name__)
 
 # Scoring configuration
 CONNECTIVITY_WEIGHT = 0.40
@@ -71,6 +75,15 @@ def calculate_hygiene_score(connectivity_status, latency_ms, error_count):
 
 @transaction.atomic
 def create_health_report(validated_data):
+    """
+    Store a health report and its hygiene score.
+
+    Idempotent per (station_id, timestamp): stations retry on timeouts and
+    queues redeliver, so a report already stored is returned unchanged
+    instead of being counted twice (first write wins).
+
+    Returns (report, created).
+    """
 
     station_id = validated_data.pop("station_id")
     region = validated_data.pop("region", None)
@@ -82,18 +95,37 @@ def create_health_report(validated_data):
         station.region = region
         station.save(update_fields=["region"])
 
-    # Calculate hygiene score before saving.
+    existing = HealthReport.objects.filter(
+        station=station, timestamp=validated_data["timestamp"]
+    ).first()
+    if existing is not None:
+        logger.info(
+            "Duplicate health report ignored: station=%s timestamp=%s",
+            station_id,
+            validated_data["timestamp"].isoformat(),
+        )
+        return existing, False
+
     hygiene_score = calculate_hygiene_score(
         connectivity_status=validated_data["connectivity_status"],
         latency_ms=validated_data["latency_ms"],
         error_count=validated_data["error_count"],
     )
 
-    report = HealthReport.objects.create(
-        station=station, hygiene_score=hygiene_score, **validated_data
-    )
+    try:
+        # Savepoint, so losing a race with a concurrent duplicate doesn't
+        # break the surrounding transaction.
+        with transaction.atomic():
+            report = HealthReport.objects.create(
+                station=station, hygiene_score=hygiene_score, **validated_data
+            )
+    except IntegrityError:
+        report = HealthReport.objects.get(
+            station=station, timestamp=validated_data["timestamp"]
+        )
+        return report, False
 
-    return report
+    return report, True
 
 
 def get_hygiene_threshold():
