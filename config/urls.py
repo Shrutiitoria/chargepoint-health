@@ -23,11 +23,15 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
+from config.health import liveness, readiness
 from stations.views import DashboardView
 
 urlpatterns = [
     # Lightweight HTML dashboard (reads the JSON APIs below)
     path("", DashboardView.as_view(), name="dashboard"),
+    # Liveness / readiness probes
+    path("healthz", liveness, name="healthz"),
+    path("readyz", readiness, name="readyz"),
     path("admin/", admin.site.urls),
     # Application APIs
     path("api/", include("stations.urls")),
