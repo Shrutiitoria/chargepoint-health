@@ -17,11 +17,12 @@ The project was built in segments. Each segment was a small, reviewable change w
 |---|---|---|
 | 1–7 | Project skeleton, models and migrations, ingestion API, hygiene scoring, latest-health / unhealthy / metrics endpoints, OpenAPI | Design by me; code mostly AI-drafted (ChatGPT / Claude chat), reviewed and integrated by me |
 | 8 | Configure pytest (`pytest.ini`) | AI-generated, reviewed |
-| 9 | Run and fix tests; expand from 5 to 65 (unit + integration) | AI-generated, reviewed |
+| 9 | Run and fix tests; expand from 5 to 65 (later 83) (unit + integration) | AI-generated, reviewed |
 | 10 | Fix blank ReDoc page | AI-diagnosed in the browser, one-line fix |
 | 11–12 | Dockerfile, entrypoint, Compose for the full stack | AI-generated, reviewed and run |
 | 13–15 | README, design doc, this document | AI-drafted, human-edited |
 | — | Optional dashboard and `seed_demo` command | AI-generated; checked in a browser at desktop and phone width |
+| — | Hardening: CI, health probes, idempotent ingestion, stored current state, pagination | Chosen by me to make the code match the design doc; AI-implemented as separate commits, each tested. The backfill migration was checked by comparing the flagged-station list before and after. |
 | 16 | Final review and submission | Human |
 
 **Rough split of AI-written vs. human-written code:** in segments 1–7, about 70–80% of the code was first drafted by AI. The design decisions behind it were mine: the data model, the scoring formula and the code structure. For segments 8–16: roughly 85–90% of the lines were first written by AI, including all the test tables, Docker files and documentation. All of it was reviewed, run, and checked against the brief by a human.

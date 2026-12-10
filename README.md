@@ -26,6 +26,7 @@ This starts PostgreSQL and the API. Migrations run automatically when the contai
 | URL | What |
 |---|---|
 | http://localhost:8000/ | Dashboard (flagged stations, metrics, station lookup) |
+| http://localhost:8000/healthz, /readyz | Liveness and readiness probes (readiness checks the database) |
 | http://localhost:8000/api/docs/ | Swagger UI |
 | http://localhost:8000/api/redoc/ | ReDoc |
 | http://localhost:8000/api/schema/ | OpenAPI 3 schema (YAML) |
@@ -80,6 +81,7 @@ All configuration comes from environment variables. When running locally, they'r
 | `DJANGO_DEBUG` | `True` (`False` in compose) | Django debug mode |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated |
 | `HYGIENE_SCORE_THRESHOLD` | `60` | Stations whose latest score is below this are flagged |
+| `MAX_CLOCK_SKEW_SECONDS` | `300` | Reports timestamped further than this in the future are rejected |
 
 ## API
 
@@ -99,10 +101,12 @@ curl -X POST http://localhost:8000/api/health-reports/ \
       }'
 ```
 ```json
-{"message": "Health report received successfully", "station_id": "CP-1001", "report_id": 1, "hygiene_score": 12.0}
+{"message": "Health report received successfully", "station_id": "CP-1001", "report_id": 1, "hygiene_score": 12.0, "duplicate": false}
 ```
 
-`region` is optional. It isn't in the original payload; it's the station metadata used for the per-region metrics. The response is `400` with per-field errors if a field is missing, a number is negative, the status is unknown, or the timestamp is malformed.
+`region` is optional. It isn't in the original payload; it's the station metadata used for the per-region metrics. The response is `400` with per-field errors if a field is missing, a number is negative, the status is unknown, or the timestamp is malformed or more than 5 minutes in the future. Rejected reports are logged.
+
+**Retries are safe.** Ingestion is idempotent per `(station_id, timestamp)`. A new report returns `201`. Sending the same station and timestamp again returns `200` with `"duplicate": true` and the stored report, unchanged (first write wins).
 
 ### `GET /api/stations/{station_id}/health/`: latest status
 
@@ -121,14 +125,14 @@ curl -X POST http://localhost:8000/api/health-reports/ \
   }
 }
 ```
-"Latest" means the report with the newest `timestamp`, not the one that arrived last. A late-arriving old report never replaces a newer one. Unknown stations return `404`.
+"Latest" means the report with the newest `timestamp`, not the one that arrived last. A late-arriving old report never replaces a newer one. Unknown stations return `404` with DRF's standard `{"detail": ...}` body.
 
-### `GET /api/stations/unhealthy/?threshold=60`: stations with poor hygiene
+### `GET /api/stations/unhealthy/?threshold=60&limit=50&offset=0`: stations with poor hygiene
 
-Lists every station whose **latest** report is offline or scores below the threshold, worst score first. `threshold` is optional (0–100) and defaults to `HYGIENE_SCORE_THRESHOLD`.
+Lists every station whose **latest** report is offline or scores below the threshold, worst score first. `threshold` is optional (0–100) and defaults to `HYGIENE_SCORE_THRESHOLD`. The list is paginated: `limit` defaults to 50 (max 500), and `next` / `previous` links keep the threshold.
 
 ```json
-{"threshold": 60.0, "count": 1, "results": [
+{"threshold": 60.0, "count": 1, "next": null, "previous": null, "results": [
   {"station_id": "CP-1001", "region": "us-west", "hygiene_score": 12.0, "connectivity_status": "offline", "last_report_time": "2026-12-10T10:00:00Z"}
 ]}
 ```
@@ -136,7 +140,7 @@ Lists every station whose **latest** report is offline or scores below the thres
 ### `GET /api/metrics/`: aggregated metrics
 
 ```json
-{"total_reports": 3, "average_latency_ms": 120.0, "regional_metrics": [
+{"total_stations": 3, "offline_stations": 0, "total_reports": 3, "average_latency_ms": 120.0, "regional_metrics": [
   {"region": "eu-central", "total_reports": 1, "average_latency_ms": 60.0},
   {"region": "us-west", "total_reports": 2, "average_latency_ms": 150.0}
 ]}
@@ -168,9 +172,9 @@ It refreshes every 30 seconds and works in light and dark mode and at phone widt
 ## Project layout
 
 ```
-config/                 Django project (settings, root URLs, WSGI)
+config/                 Django project (settings, root URLs, WSGI, health probes)
 stations/
-  models.py             Station, HealthReport (indexes + DB check constraints)
+  models.py             Station (incl. stored latest state), HealthReport (constraints)
   serializers.py        Input validation and response shapes
   services.py           Write side: scoring rules, report ingestion
   selectors.py          Read side: query logic (latest report, unhealthy, metrics)
@@ -181,13 +185,31 @@ stations/
     test_scoring.py     Unit tests for the scoring rules (no DB)
     test_api.py         Integration tests through HTTP and PostgreSQL
     test_dashboard.py   Dashboard page and seed_demo command
+    test_health.py      Liveness and readiness probes
+.github/workflows/ci.yml  Lint, migration check, schema check, tests, Docker smoke test
 docs/                   Design document and AI usage notes
 Dockerfile, docker-compose.yml, docker-entrypoint.sh
+```
+
+## Continuous integration
+
+On every push and pull request, [GitHub Actions](.github/workflows/ci.yml) runs these checks:
+
+- `ruff` lint and format check
+- a check for missing migrations
+- OpenAPI schema validation
+- the test suite against PostgreSQL 17
+- a Docker build, followed by a Compose smoke test against `/readyz`
+
+Run the same lint checks locally:
+
+```bash
+ruff check . && ruff format --check .
 ```
 
 ## Assumptions
 - `station_id` is unique and stable. A station is created automatically by its first report.
 - Timestamps are ISO 8601 and stored in UTC. A report's `timestamp` is when the station measured, which can differ from when it was received (`created_at`).
-- Duplicate reports (same station and timestamp) are accepted. Deduplication or idempotency keys are covered in the design doc.
+- A station reports at most once per timestamp. A repeat of the same station and timestamp is treated as a retry, and the first copy is kept.
 - The API has no authentication for this exercise. See the design doc's Security section.
 - The OpenAPI UIs load their JavaScript from jsDelivr, pinned to fixed versions.

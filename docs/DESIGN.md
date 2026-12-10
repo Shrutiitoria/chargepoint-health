@@ -31,25 +31,28 @@ The brief asks not to over-engineer, so the implementation is a single, cleanly 
 ## 3. Data model
 
 ```
-Station                            HealthReport
-─────────────────────────          ─────────────────────────────────────────
-id            bigint PK            id                   bigint PK
-station_id    varchar UNIQUE  1──* station_id           FK → Station
-region        varchar NULL, idx    timestamp            timestamptz   (measured at)
-created_at    timestamptz          connectivity_status  'online'|'offline'
-                                   latency_ms           float  CHECK >= 0
-                                   error_count          int    CHECK >= 0
-                                   firmware_version     varchar
-                                   hygiene_score        float  CHECK 0..100
-                                   created_at           timestamptz   (received at)
+Station                              HealthReport
+───────────────────────────────      ─────────────────────────────────────────
+id              bigint PK            id                   bigint PK
+station_id      varchar UNIQUE  1──* station_id           FK → Station
+region          varchar NULL, idx    timestamp            timestamptz   (measured at)
+created_at      timestamptz          connectivity_status  'online'|'offline'
+-- current state (from newest report) latency_ms           float  CHECK >= 0
+latest_report   FK → HealthReport    error_count          int    CHECK >= 0
+latest_report_at timestamptz         firmware_version     varchar
+latest_score    float, idx           hygiene_score        float  CHECK 0..100
+latest_connectivity_status  idx      created_at           timestamptz   (received at)
 
-Indexes: (station_id, timestamp DESC)   → "latest report per station"
-         (timestamp)                    → time-range queries / retention
+UNIQUE (station_id, timestamp)  → idempotent ingestion; also the index for
+                                  "reports of a station, newest first"
+Index  (timestamp)              → time-range queries / retention
 ```
 
 Key decisions:
 
-- **Station vs. report.** Station identity and metadata (region) live separately from the append-only time series of reports. Stations are created automatically by their first report (`get_or_create`), so no separate registration step is needed.
+- **Station vs. report.** Station identity and metadata (region) live separately from the append-only time series of reports.
+- **Current state stored on the station.** On ingest, one conditional `UPDATE ... WHERE latest_report_at IS NULL OR latest_report_at < new.timestamp` copies the new report's score, status and time onto the station. It only moves forward in time, so it is safe under concurrent ingestion and ignores late, older reports. "Latest health" and "unhealthy stations" read these indexed columns, so their cost depends on the number of stations, not the size of the history. This costs one extra row update per report, a good trade for a read path operators hit all day.
+- **Idempotent ingestion.** Stations retry and queues redeliver, so a unique constraint on `(station, timestamp)` plus a check in the service turns a repeat into a no-op: `200` with `duplicate: true` and the stored report (first write wins). A savepoint handles the race between two concurrent copies. Stations are created automatically by their first report (`get_or_create`), so no separate registration step is needed.
 - **Integrity in the database, not just in Python.** Check constraints on latency, error count and score, the `online`/`offline` choices and the unique `station_id` hold even if some future code path skips the serializer.
 - **"Latest" means newest `timestamp`, not newest arrival.** Stations on flaky links send reports late. Ordering by `(timestamp DESC, id DESC)` means a late, older report never hides a newer one. A test covers this.
 - **`region` is optional.** The given payload has no region, but the brief asks for per-region metrics. I added an optional `region` field to the report, kept on the station. Stations without one appear under a `null` region. In production, region would come from a station registry rather than from the device.
@@ -58,9 +61,10 @@ Key decisions:
 
 | Method & path | Purpose | Notes |
 |---|---|---|
-| `POST /api/health-reports/` | Ingest a report | `201` with `report_id` and `hygiene_score`. `400` with per-field errors. |
+| `POST /api/health-reports/` | Ingest a report | `201` new, `200` + `duplicate: true` for a retry. `400` with per-field errors (including timestamps over 5 minutes in the future, which would otherwise hide real reports). |
 | `GET /api/stations/{id}/health/` | Latest status | Includes `is_poor_hygiene`. `404` for an unknown station. |
-| `GET /api/stations/unhealthy/?threshold=` | Stations with poor hygiene | Uses each station's *latest* report only: flagged if offline or below the threshold. Sorted worst first. Threshold is 0–100 and defaults to the config value. |
+| `GET /api/stations/unhealthy/?threshold=&limit=&offset=` | Stations with poor hygiene | Flagged if the latest report is offline or below the threshold. Sorted worst first. Paginated (default 50, max 500). |
+| `GET /healthz`, `GET /readyz` | Liveness / readiness | Liveness never touches the database, so a database outage doesn't restart healthy containers. Readiness returns `503` when the database is down. |
 | `GET /api/metrics/` | Total reports, average latency overall and per region | |
 | `GET /api/schema/`, `/api/docs/`, `/api/redoc/` | OpenAPI 3 spec, Swagger UI, ReDoc | Generated from code |
 | `GET /` | Dashboard | Static HTML/JS that uses only the JSON APIs above. It is a client of the API, not a second backend. |
@@ -76,7 +80,7 @@ The design choices:
 **Offline is always flagged.** A station counts as having poor hygiene if its latest report is offline *or* its score is below the threshold. The score alone isn't enough: an offline station that reports perfect latency and zero errors scores exactly 60, which is not *below* the default threshold. For a NOC, an offline charger is the most important thing to surface, so it is flagged whatever the score.
 
 **What I'd add next:**
-- pagination on the unhealthy list (cursor-based, since the list changes constantly)
+- cursor-based pagination, if offset paging over a constantly changing list becomes a problem
 - time-window filters on metrics
 - `POST /api/health-reports/batch` for stations or gateways that buffer reports
 - a URL version prefix (`/api/v1/`)
@@ -86,11 +90,11 @@ The design choices:
 The load: 100K stations reporting once a minute is about 1,700 writes per second, or roughly 144M rows a day.
 
 1. **Separate ingestion from processing.** The API validates the report, puts it on a queue (SQS or Kinesis) and returns `202`. A pool of workers consumes the queue in batches, scores the reports and bulk-inserts them. This absorbs bursts, such as many stations reconnecting after an outage, and lets the API and the workers scale independently.
-2. **Keep a "current state" table.** Add `station_status(station_id PK, latest_report_id, latest_score, latest_timestamp, ...)`, updated by an upsert that only moves forward in time (`WHERE excluded.timestamp > station_status.timestamp`). "Latest health" and "unhealthy stations" then read 100K rows from a small table with an index on `latest_score`, instead of a correlated subquery over billions of rows. This is the most important change.
+2. **Current state per station (implemented).** The station row already holds its latest score, status and time, updated by a forward-only conditional update (§3). "Unhealthy stations" therefore reads about 100K indexed rows, not a subquery over billions of reports. At higher write rates, this state could move to its own narrow `station_status` table to reduce row contention.
 3. **Partition the time series.** Partition `health_report` by time, daily or weekly (native Postgres partitioning or TimescaleDB). Retention becomes "drop the old partition", so no expensive `DELETE`s. Old partitions are archived to S3 as Parquet, for Athena or for training the anomaly-detection models.
 4. **Pre-aggregate metrics.** Workers maintain per-region, per-minute rollups, or a materialized view refreshed every minute. `/metrics` reads the rollups instead of scanning the raw table.
 5. **Scale reads.** Send reads to Aurora read replicas and cache hot endpoints in Redis or ElastiCache for a few seconds. The API stays stateless, so it scales out horizontally behind a load balancer.
-6. **Idempotency.** Queues deliver at least once, so a unique key on `(station_id, timestamp)` with `ON CONFLICT DO NOTHING` makes redelivered messages harmless.
+6. **Idempotency (implemented).** Queues deliver at least once. The unique `(station, timestamp)` constraint already makes redelivered messages harmless; batch workers would use `INSERT ... ON CONFLICT DO NOTHING`.
 
 ## 6. Extensions
 
@@ -121,9 +125,10 @@ These run as a stream job (Kinesis plus Lambda or Flink) on the same report stre
 | Layer | What | Where |
 |---|---|---|
 | Unit | Every scoring boundary, weights, threshold logic, settings override. Fast, no database. | `stations/tests/test_scoring.py` |
-| Integration | Full HTTP → service → PostgreSQL paths: ingestion, validation errors for each field, missing fields, late/out-of-order reports, 404s, recovered vs. unhealthy stations, custom and invalid thresholds, empty and per-region metrics, OpenAPI and doc pages | `stations/tests/test_api.py` |
+| Integration | Full HTTP → service → PostgreSQL paths: ingestion, validation errors for each field, missing fields, future timestamps, duplicates and retries, late/out-of-order reports, stored current state, 404s, recovered vs. unhealthy stations, thresholds, pagination, metrics, OpenAPI and doc pages | `stations/tests/test_api.py` |
+| Ops | Liveness, readiness (including a simulated database outage), dashboard, demo-data command | `test_health.py`, `test_dashboard.py` |
 
-There are 65 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
+There are 83 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
 
 **Next layers:**
 - contract tests that diff the generated OpenAPI spec in CI
@@ -132,12 +137,13 @@ There are 65 tests. They run against real PostgreSQL, not SQLite, so constraints
 
 ## 9. CI/CD
 
-1. **On every pull request** (GitHub Actions):
+1. **On every pull request.** This step is implemented in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
    - lint and format (ruff)
    - `makemigrations --check`, so no missing migrations
-   - `pytest` against a PostgreSQL service container, with coverage
-   - `manage.py spectacular --validate`
-   - build the Docker image and scan it
+   - `pytest` against a PostgreSQL 17 service container
+   - `manage.py spectacular --validate --fail-on-warn`
+   - build the Docker image and smoke-test the Compose stack via `/readyz`
+   - to add next: coverage reporting and image scanning (Trivy)
 2. **On merge to main:**
    - build and push the image to ECR, tagged with the git SHA
    - deploy to staging (ECS Fargate) with migrations as a one-off task *before* the new version takes traffic
