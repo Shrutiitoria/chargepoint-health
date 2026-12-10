@@ -73,7 +73,10 @@ class LatestHealthSerializer(serializers.ModelSerializer):
         ]
 
     def get_is_poor_hygiene(self, report) -> bool:
-        return is_poor_hygiene(report.hygiene_score)
+        return is_poor_hygiene(
+            report.hygiene_score,
+            connectivity_status=report.connectivity_status,
+        )
 
 
 class StationHealthSerializer(serializers.ModelSerializer):
@@ -104,6 +107,10 @@ class UnhealthyStationSerializer(serializers.ModelSerializer):
         source="latest_score"
     )
 
+    connectivity_status = serializers.CharField(
+        source="latest_connectivity"
+    )
+
     last_report_time = serializers.DateTimeField(
         source="latest_report_time"
     )
@@ -114,6 +121,7 @@ class UnhealthyStationSerializer(serializers.ModelSerializer):
             "station_id",
             "region",
             "hygiene_score",
+            "connectivity_status",
             "last_report_time",
         ]
 

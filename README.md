@@ -116,11 +116,11 @@ curl -X POST http://localhost:8000/api/health-reports/ \
 
 ### `GET /api/stations/unhealthy/?threshold=60`: stations with poor hygiene
 
-Lists every station whose **latest** report scores below the threshold, worst first. `threshold` is optional (0–100) and defaults to `HYGIENE_SCORE_THRESHOLD`.
+Lists every station whose **latest** report is offline or scores below the threshold, worst score first. `threshold` is optional (0–100) and defaults to `HYGIENE_SCORE_THRESHOLD`.
 
 ```json
 {"threshold": 60.0, "count": 1, "results": [
-  {"station_id": "CP-1001", "region": "us-west", "hygiene_score": 12.0, "last_report_time": "2026-12-10T10:00:00Z"}
+  {"station_id": "CP-1001", "region": "us-west", "hygiene_score": 12.0, "connectivity_status": "offline", "last_report_time": "2026-12-10T10:00:00Z"}
 ]}
 ```
 
@@ -143,7 +143,7 @@ The score runs from 0 to 100 and is a weighted sum of three parts:
 | Latency | 30% | ≤100 ms = 100, ≤200 = 80, ≤500 = 50, ≤1000 = 20, otherwise 0 |
 | Errors | 30% | 0 = 100, ≤2 = 80, ≤5 = 50, ≤10 = 20, otherwise 0 |
 
-A station has **poor hygiene** when the score of its latest report is below the threshold (default 60). Because connectivity carries 40% of the weight, an offline station scores at most 60. One edge case follows: an offline station that reports perfect latency and zero errors scores exactly 60 and is **not** flagged. The design doc discusses this. The score is computed once, when the report is ingested, and stored with it (see the design doc for why).
+A station has **poor hygiene** when its latest report is **offline**, or when that report's score is below the threshold (default 60). Offline is flagged on its own because connectivity carries only 40% of the weight. Without that rule, an offline station with perfect latency and zero errors would score exactly 60 and slip past the threshold. The score is computed once, when the report is ingested, and stored with it (see the design doc for why).
 
 ## Project layout
 

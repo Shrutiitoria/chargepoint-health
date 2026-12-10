@@ -1,4 +1,4 @@
-from django.db.models import Avg, Count, OuterRef, Subquery
+from django.db.models import Avg, Count, OuterRef, Q, Subquery
 
 from .models import Station, HealthReport
 from .services import get_hygiene_threshold
@@ -19,7 +19,7 @@ def get_latest_station_report(station_id):
 
 def get_unhealthy_stations(threshold=None):
     """
-    Return stations whose latest report has
+    Return stations whose latest report is offline or has
     a hygiene score below the threshold.
     """
 
@@ -41,10 +41,17 @@ def get_unhealthy_stations(threshold=None):
             latest_report_time=Subquery(
                 latest_report.values("timestamp")[:1]
             ),
+            latest_connectivity=Subquery(
+                latest_report.values("connectivity_status")[:1]
+            ),
         )
-        .filter(latest_score__lt=threshold)
+        .filter(
+            Q(latest_score__lt=threshold)
+            | Q(latest_connectivity=HealthReport.ConnectivityStatus.OFFLINE)
+        )
         .order_by("latest_score", "station_id")
     )
+
 
 def get_health_metrics():
     overall = HealthReport.objects.aggregate(

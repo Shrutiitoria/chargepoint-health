@@ -17,7 +17,7 @@ The project was built in segments. Each segment was a small, reviewable change w
 |---|---|---|
 | 1–7 | ✏️ Project skeleton, models and migrations, ingestion API, hygiene scoring, latest-health / unhealthy / metrics endpoints, OpenAPI | ✏️ |
 | 8 | Configure pytest (`pytest.ini`) | AI-generated, reviewed |
-| 9 | Run and fix tests; expand from 5 to 56 (unit + integration) | AI-generated, reviewed |
+| 9 | Run and fix tests; expand from 5 to 61 (unit + integration) | AI-generated, reviewed |
 | 10 | Fix blank ReDoc page | AI-diagnosed in the browser, one-line fix |
 | 11–12 | Dockerfile, entrypoint, Compose for the full stack | AI-generated, reviewed and run |
 | 13–15 | README, design doc, this document | AI-drafted, human-edited |
@@ -34,7 +34,7 @@ The project was built in segments. Each segment was a small, reviewable change w
 
 ## Where AI struggled or needed human refinement
 
-- **Plausible but wrong claims.** The first README draft said offline stations are "always flagged". Working the formula by hand shows an offline station with perfect latency and no errors scores exactly 60, which is *not below* 60. The claim was corrected, and the edge case is now called out in the README and the design doc.
+- **Plausible but wrong claims.** The first README draft said offline stations are "always flagged". Working the formula by hand showed this was false: an offline station with perfect latency and no errors scored exactly 60, which is *not below* 60. The AI wrote documentation that matched intent rather than code. Catching it turned up a real gap, so the rule was changed to flag offline stations explicitly, with tests.
 - **Environment specifics.** Running the dev server through the desktop app's preview tool stalled silently. It had to be run directly from the shell. AI doesn't automatically know the quirks of a local machine.
 - **Scope.** AI happily proposes more: queues, caches, authentication. The brief says not to over-engineer, so deciding what stays in the design doc and out of the code was a human call.
 - ✏️ *Add anything from segments 1–7 where AI output needed significant rework.*

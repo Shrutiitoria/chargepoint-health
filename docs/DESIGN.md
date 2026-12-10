@@ -60,7 +60,7 @@ Key decisions:
 |---|---|---|
 | `POST /api/health-reports/` | Ingest a report | `201` with `report_id` and `hygiene_score`. `400` with per-field errors. |
 | `GET /api/stations/{id}/health/` | Latest status | Includes `is_poor_hygiene`. `404` for an unknown station. |
-| `GET /api/stations/unhealthy/?threshold=` | Stations with poor hygiene | Uses each station's *latest* report only. Sorted worst first. Threshold is 0–100 and defaults to the config value. |
+| `GET /api/stations/unhealthy/?threshold=` | Stations with poor hygiene | Uses each station's *latest* report only: flagged if offline or below the threshold. Sorted worst first. Threshold is 0–100 and defaults to the config value. |
 | `GET /api/metrics/` | Total reports, average latency overall and per region | |
 | `GET /api/schema/`, `/api/docs/`, `/api/redoc/` | OpenAPI 3 spec, Swagger UI, ReDoc | Generated from code |
 
@@ -72,7 +72,7 @@ The design choices:
 
 **Scoring.** The score is a weighted sum: connectivity 40%, latency 30%, errors 30%. Latency and errors map through step functions to 0–100. A step function is easy to explain to NOC operators ("over 500 ms costs you"), and each boundary is unit tested.
 
-There is one known edge: an offline station that reports perfect latency and zero errors scores exactly 60, which is not *below* the default threshold, so it isn't flagged. In production I would treat `offline` as an automatic flag, independent of the score.
+**Offline is always flagged.** A station counts as having poor hygiene if its latest report is offline *or* its score is below the threshold. The score alone isn't enough: an offline station that reports perfect latency and zero errors scores exactly 60, which is not *below* the default threshold. For a NOC, an offline charger is the most important thing to surface, so it is flagged whatever the score.
 
 **What I'd add next:**
 - pagination on the unhealthy list (cursor-based, since the list changes constantly)
@@ -122,7 +122,7 @@ These run as a stream job (Kinesis plus Lambda or Flink) on the same report stre
 | Unit | Every scoring boundary, weights, threshold logic, settings override. Fast, no database. | `stations/tests/test_scoring.py` |
 | Integration | Full HTTP → service → PostgreSQL paths: ingestion, validation errors for each field, missing fields, late/out-of-order reports, 404s, recovered vs. unhealthy stations, custom and invalid thresholds, empty and per-region metrics, OpenAPI and doc pages | `stations/tests/test_api.py` |
 
-There are 56 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
+There are 61 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
 
 **Next layers:**
 - contract tests that diff the generated OpenAPI spec in CI
@@ -168,7 +168,7 @@ Full details are in [AI_USAGE.md](AI_USAGE.md). In summary:
 - checked with `makemigrations --check` and OpenAPI schema validation
 - exercised by hand against the running container (curl and the doc UIs)
 
-Each scoring weight and threshold was checked by hand-calculating the expected scores, which caught one claim that was subtly wrong: a statement in the README that offline stations are always flagged. They aren't (see §4).
+Each scoring weight and threshold was checked by hand-calculating the expected scores, which caught a real gap: an offline station with otherwise perfect metrics scored exactly 60 and wasn't flagged. It is now flagged explicitly (see §4).
 
 **How AI influenced the architecture.** AI was most useful as a fast sounding board and checklist for the "what would 100K stations need" discussion. Ideas such as the current-state table, idempotent upserts and partitioning are standard patterns that AI surfaced quickly. The decisions about what to *leave out* of the implementation, to stay inside the brief's "don't over-engineer", were mine.
 

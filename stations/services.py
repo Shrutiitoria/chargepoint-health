@@ -112,10 +112,18 @@ def get_hygiene_threshold():
     return settings.HYGIENE_SCORE_THRESHOLD
 
 
-def is_poor_hygiene(score, threshold=None):
+def is_poor_hygiene(score, threshold=None, connectivity_status=None):
     """
-    A station has poor hygiene when its score is below the threshold.
+    A station has poor hygiene when it is offline, or when its score
+    is below the threshold.
+
+    Offline is flagged unconditionally: with connectivity weighted at
+    40%, an offline station with perfect latency and no errors would
+    otherwise score exactly 60 and slip past the default threshold.
     """
+
+    if connectivity_status == HealthReport.ConnectivityStatus.OFFLINE:
+        return True
 
     if score is None:
         return False

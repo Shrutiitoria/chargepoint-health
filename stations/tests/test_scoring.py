@@ -77,6 +77,21 @@ def test_is_poor_hygiene(score, threshold, expected):
     assert is_poor_hygiene(score, threshold) is expected
 
 
+def test_offline_station_is_always_poor_hygiene():
+    # Offline with perfect latency/errors scores exactly 60, which is not
+    # below the threshold, but must still be flagged.
+    score = calculate_hygiene_score("offline", 50, 0)
+
+    assert score == 60.0
+    assert is_poor_hygiene(score, 60, connectivity_status="offline") is True
+    assert is_poor_hygiene(100, 0, connectivity_status="offline") is True
+
+
+def test_online_station_uses_score_only():
+    assert is_poor_hygiene(60, 60, connectivity_status="online") is False
+    assert is_poor_hygiene(59, 60, connectivity_status="online") is True
+
+
 def test_is_poor_hygiene_uses_settings_threshold(settings):
     settings.HYGIENE_SCORE_THRESHOLD = 90
     assert is_poor_hygiene(85) is True

@@ -122,6 +122,18 @@ def test_latest_health_flags_poor_hygiene(api_client, ingest):
     assert response.data["latest_health"]["is_poor_hygiene"] is True
 
 
+def test_latest_health_flags_offline_station_with_good_metrics(
+    api_client, ingest
+):
+    ingest(connectivity_status="offline", latency_ms=50, error_count=0)
+
+    response = api_client.get("/api/stations/CP-TEST-001/health/")
+
+    latest = response.data["latest_health"]
+    assert latest["hygiene_score"] == 60.0
+    assert latest["is_poor_hygiene"] is True
+
+
 def test_latest_health_unknown_station_returns_404(api_client):
     response = api_client.get("/api/stations/DOES-NOT-EXIST/health/")
 
@@ -150,6 +162,35 @@ def test_unhealthy_stations_uses_latest_report_only(api_client, ingest):
     assert station_ids == ["CP-BAD"]
     assert response.data["count"] == 1
     assert response.data["results"][0]["hygiene_score"] == 6.0
+    assert response.data["results"][0]["connectivity_status"] == "offline"
+
+
+def test_unhealthy_stations_include_offline_regardless_of_score(
+    api_client, ingest
+):
+    # Offline but otherwise perfect: score 60, not below threshold 60.
+    ingest(station_id="CP-OFFLINE", connectivity_status="offline",
+           latency_ms=50, error_count=0)
+    ingest(station_id="CP-GOOD")
+
+    response = api_client.get("/api/stations/unhealthy/")
+    lenient = api_client.get("/api/stations/unhealthy/?threshold=0")
+
+    assert [s["station_id"] for s in response.data["results"]] == [
+        "CP-OFFLINE"
+    ]
+    assert [s["station_id"] for s in lenient.data["results"]] == [
+        "CP-OFFLINE"
+    ]
+
+
+def test_station_back_online_is_no_longer_flagged(api_client, ingest):
+    ingest(timestamp="2026-12-10T09:00:00Z", connectivity_status="offline")
+    ingest(timestamp="2026-12-10T10:00:00Z", connectivity_status="online")
+
+    response = api_client.get("/api/stations/unhealthy/")
+
+    assert response.data["count"] == 0
 
 
 def test_unhealthy_stations_custom_threshold(api_client, ingest):
