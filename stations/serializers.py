@@ -1,3 +1,7 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.utils import timezone
 from rest_framework import serializers
 
 from .models import HealthReport, Station
@@ -39,6 +43,15 @@ class HealthReportSerializer(serializers.ModelSerializer):
             "error_count",
             "firmware_version",
         ]
+
+    def validate_timestamp(self, value):
+        # Allow a little clock skew, but reject reports from the future:
+        # they would become the station's "latest" state and hide real
+        # reports until that time passes.
+        skew = timedelta(seconds=settings.MAX_CLOCK_SKEW_SECONDS)
+        if value > timezone.now() + skew:
+            raise serializers.ValidationError("Timestamp is in the future.")
+        return value
 
     def validate_station_id(self, value):
         value = value.strip()
@@ -114,9 +127,27 @@ class UnhealthyStationSerializer(serializers.ModelSerializer):
         ]
 
 
+class UnhealthyStationsQuerySerializer(serializers.Serializer):
+    threshold = serializers.FloatField(
+        required=False,
+        min_value=0,
+        max_value=100,
+        help_text=(
+            "Score below which a station is flagged (offline stations are "
+            "always flagged). Defaults to HYGIENE_SCORE_THRESHOLD (60)."
+        ),
+    )
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=500, help_text="Page size (default 50)."
+    )
+    offset = serializers.IntegerField(required=False, min_value=0)
+
+
 class UnhealthyStationListSerializer(serializers.Serializer):
     threshold = serializers.FloatField()
     count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
     results = UnhealthyStationSerializer(many=True)
 
 

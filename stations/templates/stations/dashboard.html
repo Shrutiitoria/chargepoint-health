@@ -100,7 +100,7 @@
   <main>
     <section class="kpis">
       <div class="card kpi bad"><div class="label">Flagged stations</div><div class="value" id="kpi-flagged">–</div></div>
-      <div class="card kpi"><div class="label">Offline (of flagged)</div><div class="value" id="kpi-offline">–</div></div>
+      <div class="card kpi"><div class="label">Offline stations</div><div class="value" id="kpi-offline">–</div></div>
       <div class="card kpi"><div class="label">Total reports</div><div class="value" id="kpi-reports">–</div></div>
       <div class="card kpi"><div class="label">Avg latency</div><div class="value" id="kpi-latency">–</div></div>
     </section>
@@ -123,6 +123,7 @@
           </table>
         </div>
         <div class="empty" id="unhealthy-empty" hidden>No stations are flagged at this threshold.</div>
+        <div class="muted" id="unhealthy-more" hidden></div>
       </section>
 
       <div style="display:grid; gap:16px">
@@ -146,6 +147,7 @@
   <script>
     const DEFAULT_THRESHOLD = {{ threshold }};
     const REFRESH_MS = 30000;
+    const PAGE_SIZE = 100;
 
     const $ = (id) => document.getElementById(id);
     const fmtMs = (v) => v == null ? "–" : `${Number(v).toFixed(0)} ms`;
@@ -170,11 +172,14 @@
 
     async function loadUnhealthy() {
       const threshold = $("threshold").value;
-      const data = await getJSON(`/api/stations/unhealthy/?threshold=${threshold}`);
-      $("kpi-flagged").textContent = data.count;
-      $("kpi-offline").textContent =
-        data.results.filter((s) => s.connectivity_status === "offline").length;
+      const data = await getJSON(
+        `/api/stations/unhealthy/?threshold=${threshold}&limit=${PAGE_SIZE}`
+      );
+      $("kpi-flagged").textContent = data.count.toLocaleString();
       $("unhealthy-empty").hidden = data.count > 0;
+      $("unhealthy-more").hidden = data.count <= data.results.length;
+      $("unhealthy-more").textContent =
+        `Showing the worst ${data.results.length} of ${data.count.toLocaleString()} flagged stations.`;
       $("unhealthy-body").innerHTML = data.results.map((s) => `
         <tr class="clickable" data-id="${esc(s.station_id)}">
           <td>${esc(s.station_id)}</td>
@@ -187,6 +192,7 @@
 
     async function loadMetrics() {
       const m = await getJSON("/api/metrics/");
+      $("kpi-offline").textContent = m.offline_stations.toLocaleString();
       $("kpi-reports").textContent = m.total_reports.toLocaleString();
       $("kpi-latency").textContent = fmtMs(m.average_latency_ms);
       const max = Math.max(1, ...m.regional_metrics.map((r) => r.average_latency_ms));

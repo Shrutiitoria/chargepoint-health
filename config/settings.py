@@ -163,3 +163,23 @@ SPECTACULAR_SETTINGS = {
 # Stations whose latest hygiene score is below this value are flagged
 # as having poor hygiene.
 HYGIENE_SCORE_THRESHOLD = float(os.getenv("HYGIENE_SCORE_THRESHOLD", "60"))
+
+# Reports timestamped further than this in the future are rejected.
+MAX_CLOCK_SKEW_SECONDS = int(os.getenv("MAX_CLOCK_SKEW_SECONDS", "300"))
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "plain": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+    },
+    "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {
+        "django.db.backends": {"level": "WARNING"},
+    },
+}

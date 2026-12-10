@@ -1,7 +1,10 @@
+import logging
+
 from django.views.generic import TemplateView
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import serializers, status
-from rest_framework.exceptions import NotFound
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -17,8 +20,11 @@ from .serializers import (
     StationHealthSerializer,
     UnhealthyStationListSerializer,
     UnhealthyStationSerializer,
+    UnhealthyStationsQuerySerializer,
 )
 from .services import create_health_report, get_hygiene_threshold
+
+logger = logging.getLogger(__name__)
 
 
 class HealthReportIngestionView(APIView):
@@ -43,7 +49,15 @@ class HealthReportIngestionView(APIView):
     )
     def post(self, request):
         serializer = HealthReportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            logger.warning(
+                "Rejected health report: station=%s errors=%s",
+                request.data.get("station_id")
+                if hasattr(request.data, "get")
+                else None,
+                serializer.errors,
+            )
+            raise ValidationError(serializer.errors)
 
         report, created = create_health_report(serializer.validated_data.copy())
 
@@ -77,48 +91,46 @@ class StationLatestHealthView(APIView):
         return Response(StationHealthSerializer(station).data)
 
 
-class UnhealthyStationsView(APIView):
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="threshold",
-                type=float,
-                required=False,
-                description=(
-                    "Score below which a station is flagged. "
-                    "Defaults to HYGIENE_SCORE_THRESHOLD (60)."
-                ),
-            ),
-        ],
-        responses={200: UnhealthyStationListSerializer},
-        summary="List stations with poor hygiene",
-    )
-    def get(self, request):
+class UnhealthyStationsPagination(LimitOffsetPagination):
+    default_limit = 50
+    max_limit = 500
 
-        threshold = request.query_params.get("threshold")
-
-        if threshold is None:
-            threshold = get_hygiene_threshold()
-        else:
-            field = serializers.FloatField(min_value=0, max_value=100)
-            try:
-                threshold = field.run_validation(threshold)
-            except serializers.ValidationError as exc:
-                return Response(
-                    {"threshold": exc.detail},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        stations = get_unhealthy_stations(threshold)
-
-        serializer = UnhealthyStationSerializer(stations, many=True)
-
+    def get_paginated_response(self, data, threshold):
         return Response(
             {
                 "threshold": threshold,
-                "count": len(serializer.data),
-                "results": serializer.data,
+                "count": self.count,
+                "next": self.get_next_link(),
+                "previous": self.get_previous_link(),
+                "results": data,
             }
+        )
+
+
+class UnhealthyStationsView(APIView):
+    pagination_class = UnhealthyStationsPagination
+
+    @extend_schema(
+        parameters=[UnhealthyStationsQuerySerializer],
+        responses={200: UnhealthyStationListSerializer},
+        summary="List stations with poor hygiene",
+        description=(
+            "Stations whose latest report is offline or scores below the "
+            "threshold, worst score first. Paginated with `limit` / `offset`."
+        ),
+    )
+    def get(self, request):
+        query = UnhealthyStationsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        threshold = query.validated_data.get("threshold", get_hygiene_threshold())
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(
+            get_unhealthy_stations(threshold), request, view=self
+        )
+
+        return paginator.get_paginated_response(
+            UnhealthyStationSerializer(page, many=True).data, threshold
         )
 
 

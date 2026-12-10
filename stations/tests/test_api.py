@@ -1,6 +1,10 @@
 """Integration tests: HTTP API -> services -> PostgreSQL."""
 
+import logging
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from stations.models import HealthReport, Station
 
@@ -95,6 +99,28 @@ def test_ingestion_rejects_invalid_values(
     assert response.status_code == 400
     assert bad_field in response.data
     assert HealthReport.objects.count() == 0
+
+
+def test_ingestion_rejects_future_timestamp(api_client, make_payload):
+    future = (timezone.now() + timedelta(hours=1)).isoformat()
+
+    response = api_client.post(
+        INGEST_URL, make_payload(timestamp=future), format="json"
+    )
+
+    assert response.status_code == 400
+    assert "timestamp" in response.data
+
+
+def test_ingestion_allows_small_clock_skew(ingest):
+    ingest(timestamp=(timezone.now() + timedelta(seconds=60)).isoformat())
+
+
+def test_rejected_report_is_logged(api_client, make_payload, caplog):
+    with caplog.at_level(logging.WARNING, logger="stations.views"):
+        api_client.post(INGEST_URL, make_payload(latency_ms=-1), format="json")
+
+    assert "Rejected health report: station=CP-TEST-001" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -264,11 +290,42 @@ def test_unhealthy_stations_custom_threshold(api_client, ingest):
     assert [s["station_id"] for s in strict.data["results"]] == ["CP-OK"]
 
 
+def test_unhealthy_stations_are_paginated(api_client, ingest):
+    for i in range(5):
+        ingest(station_id=f"CP-{i}", connectivity_status="offline", error_count=i)
+
+    first = api_client.get("/api/stations/unhealthy/?limit=2")
+    last = api_client.get("/api/stations/unhealthy/?limit=2&offset=4")
+
+    assert first.data["count"] == 5
+    assert len(first.data["results"]) == 2
+    assert "offset=2" in first.data["next"]
+    assert first.data["previous"] is None
+    assert len(last.data["results"]) == 1
+    assert last.data["next"] is None
+
+
+def test_unhealthy_pagination_keeps_threshold_in_links(api_client, ingest):
+    for i in range(3):
+        ingest(station_id=f"CP-{i}", latency_ms=300, error_count=4)  # score 70
+
+    response = api_client.get("/api/stations/unhealthy/?threshold=80&limit=1")
+
+    assert response.data["count"] == 3
+    assert "threshold=80" in response.data["next"]
+
+
 @pytest.mark.parametrize("bad", ["abc", "-1", "101"])
 def test_unhealthy_stations_invalid_threshold(api_client, bad):
     response = api_client.get(f"/api/stations/unhealthy/?threshold={bad}")
 
     assert response.status_code == 400
+    assert "threshold" in response.data
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=501", "offset=-1"])
+def test_unhealthy_stations_invalid_paging(api_client, query):
+    assert api_client.get(f"/api/stations/unhealthy/?{query}").status_code == 400
 
 
 # --- Metrics ---------------------------------------------------------------
