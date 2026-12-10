@@ -33,9 +33,7 @@ def ingest(api_client, make_payload):
     """Post a health report through the real API and assert it was created."""
 
     def _ingest(**overrides):
-        response = api_client.post(
-            INGEST_URL, make_payload(**overrides), format="json"
-        )
+        response = api_client.post(INGEST_URL, make_payload(**overrides), format="json")
         assert response.status_code == 201, response.data
         return response
 

@@ -9,3 +9,6 @@ whitenoise==6.12.0
 # Testing
 pytest==9.2.0
 pytest-django==4.14.0
+
+# Dev tooling
+ruff==0.17.7

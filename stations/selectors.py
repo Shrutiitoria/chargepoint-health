@@ -1,6 +1,6 @@
 from django.db.models import Avg, Count, OuterRef, Q, Subquery
 
-from .models import Station, HealthReport
+from .models import HealthReport, Station
 from .services import get_hygiene_threshold
 
 
@@ -10,8 +10,7 @@ def get_latest_station_report(station_id):
     """
 
     return (
-        HealthReport.objects
-        .filter(station__station_id=station_id)
+        HealthReport.objects.filter(station__station_id=station_id)
         .order_by("-timestamp", "-id")
         .first()
     )
@@ -26,21 +25,14 @@ def get_unhealthy_stations(threshold=None):
     if threshold is None:
         threshold = get_hygiene_threshold()
 
-    latest_report = (
-        HealthReport.objects
-        .filter(station=OuterRef("pk"))
-        .order_by("-timestamp", "-id")
+    latest_report = HealthReport.objects.filter(station=OuterRef("pk")).order_by(
+        "-timestamp", "-id"
     )
 
     return (
-        Station.objects
-        .annotate(
-            latest_score=Subquery(
-                latest_report.values("hygiene_score")[:1]
-            ),
-            latest_report_time=Subquery(
-                latest_report.values("timestamp")[:1]
-            ),
+        Station.objects.annotate(
+            latest_score=Subquery(latest_report.values("hygiene_score")[:1]),
+            latest_report_time=Subquery(latest_report.values("timestamp")[:1]),
             latest_connectivity=Subquery(
                 latest_report.values("connectivity_status")[:1]
             ),
@@ -60,8 +52,7 @@ def get_health_metrics():
     )
 
     regional_metrics = (
-        HealthReport.objects
-        .values("station__region")
+        HealthReport.objects.values("station__region")
         .annotate(
             total_reports=Count("id"),
             average_latency=Avg("latency_ms"),
@@ -72,7 +63,8 @@ def get_health_metrics():
     return {
         "total_reports": overall["total_reports"],
         "average_latency_ms": round(overall["average_latency"], 2)
-        if overall["average_latency"] is not None else 0,
+        if overall["average_latency"] is not None
+        else 0,
         "regional_metrics": [
             {
                 "region": item["station__region"],

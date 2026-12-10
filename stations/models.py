@@ -7,17 +7,12 @@ class Station(models.Model):
     Represents an EV charging station.
     """
 
-    station_id = models.CharField(
-        max_length=100,
-        unique=True
-    )
+    station_id = models.CharField(max_length=100, unique=True)
 
     # Region can be populated when station metadata is available.
-    region = models.CharField(
-        max_length=100,
-        blank=True,
-        null=True,
-        db_index=True
+    # NULL (not "") means "unknown", so metrics group it as a missing region.
+    region = models.CharField(  # noqa: DJ001
+        max_length=100, blank=True, null=True, db_index=True
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -39,31 +34,23 @@ class HealthReport(models.Model):
         OFFLINE = "offline", "Offline"
 
     station = models.ForeignKey(
-        Station,
-        on_delete=models.CASCADE,
-        related_name="health_reports"
+        Station, on_delete=models.CASCADE, related_name="health_reports"
     )
 
     timestamp = models.DateTimeField()
 
     connectivity_status = models.CharField(
-        max_length=10,
-        choices=ConnectivityStatus.choices
+        max_length=10, choices=ConnectivityStatus.choices
     )
 
     latency_ms = models.FloatField()
 
     error_count = models.PositiveIntegerField()
 
-    firmware_version = models.CharField(
-        max_length=100
-    )
+    firmware_version = models.CharField(max_length=100)
 
     # Will be calculated in Segment 4.
-    hygiene_score = models.FloatField(
-        null=True,
-        blank=True
-    )
+    hygiene_score = models.FloatField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -72,29 +59,21 @@ class HealthReport(models.Model):
 
         indexes = [
             models.Index(
-                fields=["station", "-timestamp"],
-                name="station_timestamp_idx"
+                fields=["station", "-timestamp"], name="station_timestamp_idx"
             ),
-            models.Index(
-                fields=["timestamp"],
-                name="health_timestamp_idx"
-            ),
+            models.Index(fields=["timestamp"], name="health_timestamp_idx"),
         ]
 
         constraints = [
             models.CheckConstraint(
-                condition=Q(latency_ms__gte=0),
-                name="latency_non_negative"
+                condition=Q(latency_ms__gte=0), name="latency_non_negative"
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(hygiene_score__isnull=True) |
-                    Q(
-                        hygiene_score__gte=0,
-                        hygiene_score__lte=100
-                    )
+                    Q(hygiene_score__isnull=True)
+                    | Q(hygiene_score__gte=0, hygiene_score__lte=100)
                 ),
-                name="hygiene_score_valid"
+                name="hygiene_score_valid",
             ),
         ]
 

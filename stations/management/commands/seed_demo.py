@@ -23,10 +23,17 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--stations", type=int, default=40)
-        parser.add_argument("--reports", type=int, default=12,
-                            help="Reports per station, 5 minutes apart.")
-        parser.add_argument("--clear", action="store_true",
-                            help="Delete all stations and reports first.")
+        parser.add_argument(
+            "--reports",
+            type=int,
+            default=12,
+            help="Reports per station, 5 minutes apart.",
+        )
+        parser.add_argument(
+            "--clear",
+            action="store_true",
+            help="Delete all stations and reports first.",
+        )
         parser.add_argument("--seed", type=int, default=42)
 
     def handle(self, *args, **opts):
@@ -53,7 +60,9 @@ class Command(BaseCommand):
                 is_recent = n >= opts["reports"] - 3
 
                 if profile == "healthy":
-                    status, latency, errors = "online", rng.uniform(20, 120), rng.choice([0, 0, 0, 1])
+                    status = "online"
+                    latency = rng.uniform(20, 120)
+                    errors = rng.choice([0, 0, 0, 1])
                 elif profile == "degraded":
                     status = "online"
                     latency = rng.uniform(150, 700)
@@ -63,17 +72,21 @@ class Command(BaseCommand):
                     latency = rng.uniform(400, 1500)
                     errors = rng.randint(4, 15)
 
-                create_health_report({
-                    "station_id": station_id,
-                    "region": region,
-                    "timestamp": ts,
-                    "connectivity_status": status,
-                    "latency_ms": round(latency, 1),
-                    "error_count": errors,
-                    "firmware_version": firmware,
-                })
+                create_health_report(
+                    {
+                        "station_id": station_id,
+                        "region": region,
+                        "timestamp": ts,
+                        "connectivity_status": status,
+                        "latency_ms": round(latency, 1),
+                        "error_count": errors,
+                        "firmware_version": firmware,
+                    }
+                )
                 created += 1
 
-        self.stdout.write(self.style.SUCCESS(
-            f"Created {created} reports for {opts['stations']} stations."
-        ))
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Created {created} reports for {opts['stations']} stations."
+            )
+        )

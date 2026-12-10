@@ -18,9 +18,7 @@ def test_ingestion_creates_station_and_report(ingest):
     assert response.data["station_id"] == "CP-TEST-001"
     assert response.data["hygiene_score"] == 100.0
     assert Station.objects.count() == 1
-    assert HealthReport.objects.filter(
-        station__station_id="CP-TEST-001"
-    ).exists()
+    assert HealthReport.objects.filter(station__station_id="CP-TEST-001").exists()
 
 
 def test_ingestion_reuses_existing_station(ingest):
@@ -65,9 +63,7 @@ def test_ingestion_sets_optional_region(ingest):
 def test_ingestion_rejects_invalid_values(
     api_client, make_payload, overrides, bad_field
 ):
-    response = api_client.post(
-        INGEST_URL, make_payload(**overrides), format="json"
-    )
+    response = api_client.post(INGEST_URL, make_payload(**overrides), format="json")
 
     assert response.status_code == 400
     assert bad_field in response.data
@@ -122,9 +118,7 @@ def test_latest_health_flags_poor_hygiene(api_client, ingest):
     assert response.data["latest_health"]["is_poor_hygiene"] is True
 
 
-def test_latest_health_flags_offline_station_with_good_metrics(
-    api_client, ingest
-):
+def test_latest_health_flags_offline_station_with_good_metrics(api_client, ingest):
     ingest(connectivity_status="offline", latency_ms=50, error_count=0)
 
     response = api_client.get("/api/stations/CP-TEST-001/health/")
@@ -145,11 +139,20 @@ def test_latest_health_unknown_station_returns_404(api_client):
 
 def test_unhealthy_stations_uses_latest_report_only(api_client, ingest):
     # Bad station: latest report is poor.
-    ingest(station_id="CP-BAD", connectivity_status="offline",
-           latency_ms=800, error_count=12)
+    ingest(
+        station_id="CP-BAD",
+        connectivity_status="offline",
+        latency_ms=800,
+        error_count=12,
+    )
     # Recovered station: was poor, latest report is healthy.
-    ingest(station_id="CP-RECOVERED", timestamp="2026-12-10T09:00:00Z",
-           connectivity_status="offline", latency_ms=800, error_count=12)
+    ingest(
+        station_id="CP-RECOVERED",
+        timestamp="2026-12-10T09:00:00Z",
+        connectivity_status="offline",
+        latency_ms=800,
+        error_count=12,
+    )
     ingest(station_id="CP-RECOVERED", timestamp="2026-12-10T10:00:00Z")
     # Healthy station.
     ingest(station_id="CP-GOOD")
@@ -165,23 +168,21 @@ def test_unhealthy_stations_uses_latest_report_only(api_client, ingest):
     assert response.data["results"][0]["connectivity_status"] == "offline"
 
 
-def test_unhealthy_stations_include_offline_regardless_of_score(
-    api_client, ingest
-):
+def test_unhealthy_stations_include_offline_regardless_of_score(api_client, ingest):
     # Offline but otherwise perfect: score 60, not below threshold 60.
-    ingest(station_id="CP-OFFLINE", connectivity_status="offline",
-           latency_ms=50, error_count=0)
+    ingest(
+        station_id="CP-OFFLINE",
+        connectivity_status="offline",
+        latency_ms=50,
+        error_count=0,
+    )
     ingest(station_id="CP-GOOD")
 
     response = api_client.get("/api/stations/unhealthy/")
     lenient = api_client.get("/api/stations/unhealthy/?threshold=0")
 
-    assert [s["station_id"] for s in response.data["results"]] == [
-        "CP-OFFLINE"
-    ]
-    assert [s["station_id"] for s in lenient.data["results"]] == [
-        "CP-OFFLINE"
-    ]
+    assert [s["station_id"] for s in response.data["results"]] == ["CP-OFFLINE"]
+    assert [s["station_id"] for s in lenient.data["results"]] == ["CP-OFFLINE"]
 
 
 def test_station_back_online_is_no_longer_flagged(api_client, ingest):
@@ -235,10 +236,8 @@ def test_metrics_overall_and_per_region(api_client, ingest):
     assert response.data["total_reports"] == 3
     assert response.data["average_latency_ms"] == 120.0
     assert response.data["regional_metrics"] == [
-        {"region": "eu-central", "total_reports": 1,
-         "average_latency_ms": 60.0},
-        {"region": "us-west", "total_reports": 2,
-         "average_latency_ms": 150.0},
+        {"region": "eu-central", "total_reports": 1, "average_latency_ms": 60.0},
+        {"region": "us-west", "total_reports": 2, "average_latency_ms": 150.0},
     ]
 
 

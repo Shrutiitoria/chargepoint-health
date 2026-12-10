@@ -43,9 +43,7 @@ class HealthReportSerializer(serializers.ModelSerializer):
     def validate_station_id(self, value):
         value = value.strip()
         if not value:
-            raise serializers.ValidationError(
-                "Station ID cannot be blank."
-            )
+            raise serializers.ValidationError("Station ID cannot be blank.")
         return value
 
 
@@ -57,7 +55,6 @@ class HealthReportCreatedSerializer(serializers.Serializer):
 
 
 class LatestHealthSerializer(serializers.ModelSerializer):
-
     is_poor_hygiene = serializers.SerializerMethodField()
 
     class Meta:
@@ -80,7 +77,6 @@ class LatestHealthSerializer(serializers.ModelSerializer):
 
 
 class StationHealthSerializer(serializers.ModelSerializer):
-
     latest_health = serializers.SerializerMethodField()
 
     class Meta:
@@ -102,18 +98,11 @@ class StationHealthSerializer(serializers.ModelSerializer):
 
 
 class UnhealthyStationSerializer(serializers.ModelSerializer):
+    hygiene_score = serializers.FloatField(source="latest_score")
 
-    hygiene_score = serializers.FloatField(
-        source="latest_score"
-    )
+    connectivity_status = serializers.CharField(source="latest_connectivity")
 
-    connectivity_status = serializers.CharField(
-        source="latest_connectivity"
-    )
-
-    last_report_time = serializers.DateTimeField(
-        source="latest_report_time"
-    )
+    last_report_time = serializers.DateTimeField(source="latest_report_time")
 
     class Meta:
         model = Station

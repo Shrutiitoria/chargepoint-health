@@ -21,7 +21,6 @@ from .services import create_health_report, get_hygiene_threshold
 
 
 class HealthReportIngestionView(APIView):
-
     @extend_schema(
         request=HealthReportSerializer,
         responses={201: HealthReportCreatedSerializer},
@@ -32,9 +31,7 @@ class HealthReportIngestionView(APIView):
         serializer = HealthReportSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        report = create_health_report(
-            serializer.validated_data.copy()
-        )
+        report = create_health_report(serializer.validated_data.copy())
 
         return Response(
             {
@@ -48,7 +45,6 @@ class HealthReportIngestionView(APIView):
 
 
 class StationLatestHealthView(APIView):
-
     @extend_schema(
         responses={200: StationHealthSerializer},
         summary="Latest health status for a station",
@@ -72,7 +68,6 @@ class StationLatestHealthView(APIView):
 
 
 class UnhealthyStationsView(APIView):
-
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -108,15 +103,16 @@ class UnhealthyStationsView(APIView):
 
         serializer = UnhealthyStationSerializer(stations, many=True)
 
-        return Response({
-            "threshold": threshold,
-            "count": len(serializer.data),
-            "results": serializer.data,
-        })
+        return Response(
+            {
+                "threshold": threshold,
+                "count": len(serializer.data),
+                "results": serializer.data,
+            }
+        )
 
 
 class HealthMetricsView(APIView):
-
     @extend_schema(
         responses={200: HealthMetricsSerializer},
         summary="Aggregated health metrics, overall and per region",

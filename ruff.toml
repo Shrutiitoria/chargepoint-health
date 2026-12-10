@@ -1,0 +1,10 @@
+line-length = 88
+target-version = "py313"
+extend-exclude = ["stations/migrations"]
+
+[lint]
+# pycodestyle, pyflakes, import sorting, bugbear, pyupgrade, django
+select = ["E", "W", "F", "I", "B", "UP", "DJ"]
+
+[lint.per-file-ignores]
+"config/settings.py" = ["E501"]

@@ -16,35 +16,29 @@ Including another URLconf
 """
 
 from django.contrib import admin
-from django.urls import path, include
-
-from stations.views import DashboardView
-
+from django.urls import include, path
 from drf_spectacular.views import (
     SpectacularAPIView,
-    SpectacularSwaggerView,
     SpectacularRedocView,
+    SpectacularSwaggerView,
 )
+
+from stations.views import DashboardView
 
 urlpatterns = [
     # Lightweight HTML dashboard (reads the JSON APIs below)
     path("", DashboardView.as_view(), name="dashboard"),
-
     path("admin/", admin.site.urls),
-
     # Application APIs
     path("api/", include("stations.urls")),
-
     # OpenAPI schema
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-
     # Swagger UI
     path(
         "api/docs/",
         SpectacularSwaggerView.as_view(url_name="schema"),
         name="swagger-ui",
     ),
-
     # ReDoc UI
     path(
         "api/redoc/",

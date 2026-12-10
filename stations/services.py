@@ -1,14 +1,12 @@
 from django.conf import settings
 from django.db import transaction
 
-from .models import Station, HealthReport
-
+from .models import HealthReport, Station
 
 # Scoring configuration
 CONNECTIVITY_WEIGHT = 0.40
 LATENCY_WEIGHT = 0.30
 ERROR_WEIGHT = 0.30
-
 
 
 def calculate_latency_score(latency_ms):
@@ -51,18 +49,12 @@ def calculate_error_score(error_count):
     return 0
 
 
-def calculate_hygiene_score(
-    connectivity_status,
-    latency_ms,
-    error_count
-):
+def calculate_hygiene_score(connectivity_status, latency_ms, error_count):
     """
     Calculate overall network hygiene score (0-100).
     """
 
-    connectivity_score = (
-        100 if connectivity_status == "online" else 0
-    )
+    connectivity_score = 100 if connectivity_status == "online" else 0
 
     latency_score = calculate_latency_score(latency_ms)
 
@@ -83,9 +75,7 @@ def create_health_report(validated_data):
     station_id = validated_data.pop("station_id")
     region = validated_data.pop("region", None)
 
-    station, _ = Station.objects.get_or_create(
-        station_id=station_id
-    )
+    station, _ = Station.objects.get_or_create(station_id=station_id)
 
     # Region is optional metadata; keep the most recent non-empty value.
     if region and station.region != region:
@@ -96,13 +86,11 @@ def create_health_report(validated_data):
     hygiene_score = calculate_hygiene_score(
         connectivity_status=validated_data["connectivity_status"],
         latency_ms=validated_data["latency_ms"],
-        error_count=validated_data["error_count"]
+        error_count=validated_data["error_count"],
     )
 
     report = HealthReport.objects.create(
-        station=station,
-        hygiene_score=hygiene_score,
-        **validated_data
+        station=station, hygiene_score=hygiene_score, **validated_data
     )
 
     return report
