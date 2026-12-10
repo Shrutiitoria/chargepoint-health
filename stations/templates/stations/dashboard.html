@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Station Health Dashboard</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --surface: #ffffff; --border: #e3e6eb;
+      --text: #1b1f24; --muted: #667080;
+      --accent: #2563eb; --bad: #c62828; --bad-bg: #fdecec;
+      --warn: #b26a00; --warn-bg: #fff4e0; --ok: #1e7a3c; --ok-bg: #e6f4ea;
+      --bar: #3b82f6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111418; --surface: #1a1e24; --border: #2b313a;
+        --text: #e6e9ee; --muted: #9aa4b2;
+        --accent: #6ea0ff; --bad: #ff7b7b; --bad-bg: #3a1d1f;
+        --warn: #ffb547; --warn-bg: #3a2c14; --ok: #5fd38a; --ok-bg: #16301f;
+        --bar: #5b93ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline;
+      justify-content: space-between; padding: 20px 24px 8px;
+      max-width: 1200px; margin: 0 auto;
+    }
+    h1 { font-size: 20px; margin: 0; }
+    h2 { font-size: 15px; margin: 0 0 12px; }
+    .muted { color: var(--muted); }
+    .links a { color: var(--accent); margin-left: 12px; text-decoration: none; }
+    main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 40px; display: grid; gap: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
+    main > *, .grid-2 > * { min-width: 0; }
+    .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .kpi .value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .kpi.bad .value { color: var(--bad); }
+    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+    @media (max-width: 480px) {
+      header, main { padding-left: 16px; padding-right: 16px; }
+      .kpis { grid-template-columns: 1fr 1fr; gap: 12px; }
+      .kpi .value { font-size: 22px; }
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .toolbar h2 { margin: 0; }
+    label { color: var(--muted); }
+    input[type=range] { vertical-align: middle; }
+    input[type=text] {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font: inherit; width: 100%;
+    }
+    button {
+      background: var(--accent); color: #fff; border: 0; border-radius: 6px;
+      padding: 6px 14px; font: inherit; cursor: pointer; white-space: nowrap;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover td { background: var(--bg); }
+    .num { text-align: right; }
+    .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+    .pill.offline, .pill.bad { color: var(--bad); background: var(--bad-bg); }
+    .pill.warn { color: var(--warn); background: var(--warn-bg); }
+    .pill.online, .pill.ok { color: var(--ok); background: var(--ok-bg); }
+    .bars { display: grid; gap: 10px; }
+    .bar-row { display: grid; grid-template-columns: 90px 1fr 70px; gap: 8px; align-items: center; }
+    .bar-track { background: var(--bg); border-radius: 4px; height: 12px; overflow: hidden; }
+    .bar-fill { background: var(--bar); height: 100%; border-radius: 4px; }
+    .bar-row .num { font-size: 12px; }
+    .empty { color: var(--muted); padding: 16px 0; text-align: center; }
+    .error { color: var(--bad); }
+    form.lookup { display: flex; gap: 8px; margin-bottom: 12px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Station Health</h1>
+      <span class="muted" id="updated">Loading…</span>
+    </div>
+    <nav class="links">
+      <a href="/api/docs/">Swagger</a>
+      <a href="/api/redoc/">ReDoc</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="card kpi bad"><div class="label">Flagged stations</div><div class="value" id="kpi-flagged">–</div></div>
+      <div class="card kpi"><div class="label">Offline (of flagged)</div><div class="value" id="kpi-offline">–</div></div>
+      <div class="card kpi"><div class="label">Total reports</div><div class="value" id="kpi-reports">–</div></div>
+      <div class="card kpi"><div class="label">Avg latency</div><div class="value" id="kpi-latency">–</div></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <div class="toolbar">
+          <h2>Stations with poor hygiene</h2>
+          <label>Threshold
+            <input type="range" id="threshold" min="0" max="100" step="5">
+            <strong id="threshold-value"></strong>
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Station</th><th>Region</th><th>Status</th><th class="num">Score</th><th>Last report</th></tr>
+            </thead>
+            <tbody id="unhealthy-body"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="unhealthy-empty" hidden>No stations are flagged at this threshold.</div>
+      </section>
+
+      <div style="display:grid; gap:16px">
+        <section class="card">
+          <h2>Average latency by region</h2>
+          <div class="bars" id="region-bars"></div>
+        </section>
+
+        <section class="card">
+          <h2>Station lookup</h2>
+          <form class="lookup" id="lookup-form">
+            <input type="text" id="lookup-input" placeholder="Station ID, e.g. CP-DEMO-0001" aria-label="Station ID">
+            <button type="submit">Look up</button>
+          </form>
+          <div id="lookup-result" class="muted">Pick a flagged station or enter an ID.</div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const DEFAULT_THRESHOLD = {{ threshold }};
+    const REFRESH_MS = 30000;
+
+    const $ = (id) => document.getElementById(id);
+    const fmtMs = (v) => v == null ? "–" : `${Number(v).toFixed(0)} ms`;
+    const fmtTime = (iso) => new Date(iso).toLocaleString();
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+
+    // An offline station is always flagged, so never colour its score green.
+    function scorePill(score, status) {
+      const threshold = Number($("threshold").value);
+      const cls = status === "offline" || score < threshold / 1.5 ? "bad"
+        : score < threshold ? "warn" : "ok";
+      return `<span class="pill ${cls}">${Number(score).toFixed(1)}</span>`;
+    }
+
+    async function getJSON(url) {
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+      return res.json();
+    }
+
+    async function loadUnhealthy() {
+      const threshold = $("threshold").value;
+      const data = await getJSON(`/api/stations/unhealthy/?threshold=${threshold}`);
+      $("kpi-flagged").textContent = data.count;
+      $("kpi-offline").textContent =
+        data.results.filter((s) => s.connectivity_status === "offline").length;
+      $("unhealthy-empty").hidden = data.count > 0;
+      $("unhealthy-body").innerHTML = data.results.map((s) => `
+        <tr class="clickable" data-id="${esc(s.station_id)}">
+          <td>${esc(s.station_id)}</td>
+          <td>${esc(s.region ?? "—")}</td>
+          <td><span class="pill ${esc(s.connectivity_status)}">${esc(s.connectivity_status)}</span></td>
+          <td class="num">${scorePill(s.hygiene_score, s.connectivity_status)}</td>
+          <td class="muted">${fmtTime(s.last_report_time)}</td>
+        </tr>`).join("");
+    }
+
+    async function loadMetrics() {
+      const m = await getJSON("/api/metrics/");
+      $("kpi-reports").textContent = m.total_reports.toLocaleString();
+      $("kpi-latency").textContent = fmtMs(m.average_latency_ms);
+      const max = Math.max(1, ...m.regional_metrics.map((r) => r.average_latency_ms));
+      $("region-bars").innerHTML = m.regional_metrics.length
+        ? m.regional_metrics.map((r) => `
+          <div class="bar-row" title="${r.total_reports} reports">
+            <span>${esc(r.region ?? "unassigned")}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${(r.average_latency_ms / max) * 100}%"></div></div>
+            <span class="num">${fmtMs(r.average_latency_ms)}</span>
+          </div>`).join("")
+        : `<div class="empty">No reports yet.</div>`;
+    }
+
+    async function lookup(stationId) {
+      const out = $("lookup-result");
+      if (!stationId) return;
+      $("lookup-input").value = stationId;
+      out.className = "muted";
+      out.textContent = "Loading…";
+      try {
+        const s = await getJSON(`/api/stations/${encodeURIComponent(stationId)}/health/`);
+        const h = s.latest_health;
+        out.className = "";
+        out.innerHTML = `
+          <dl>
+            <dt>Station</dt><dd><strong>${esc(s.station_id)}</strong> ${h.is_poor_hygiene
+              ? '<span class="pill bad">poor hygiene</span>' : '<span class="pill ok">healthy</span>'}</dd>
+            <dt>Region</dt><dd>${esc(s.region ?? "—")}</dd>
+            <dt>Status</dt><dd><span class="pill ${esc(h.connectivity_status)}">${esc(h.connectivity_status)}</span></dd>
+            <dt>Score</dt><dd>${scorePill(h.hygiene_score, h.connectivity_status)}</dd>
+            <dt>Latency</dt><dd>${fmtMs(h.latency_ms)}</dd>
+            <dt>Errors</dt><dd>${h.error_count}</dd>
+            <dt>Firmware</dt><dd>${esc(h.firmware_version)}</dd>
+            <dt>Reported</dt><dd>${fmtTime(h.timestamp)}</dd>
+          </dl>`;
+      } catch (err) {
+        out.className = "error";
+        out.textContent = err.status === 404 ? `No reports for "${stationId}".` : `Lookup failed (${err.message}).`;
+      }
+    }
+
+    async function refresh() {
+      try {
+        await Promise.all([loadUnhealthy(), loadMetrics()]);
+        $("updated").textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 30 s`;
+      } catch (err) {
+        $("updated").innerHTML = `<span class="error">Could not load data (${esc(err.message)}).</span>`;
+      }
+    }
+
+    $("threshold").value = DEFAULT_THRESHOLD;
+    $("threshold-value").textContent = DEFAULT_THRESHOLD;
+    $("threshold").addEventListener("input", (e) => { $("threshold-value").textContent = e.target.value; });
+    $("threshold").addEventListener("change", loadUnhealthy);
+    $("unhealthy-body").addEventListener("click", (e) => {
+      const row = e.target.closest("tr[data-id]");
+      if (row) lookup(row.dataset.id);
+    });
+    $("lookup-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      lookup($("lookup-input").value.trim());
+    });
+
+    refresh();
+    setInterval(refresh, REFRESH_MS);
+  </script>
+</body>
+</html>

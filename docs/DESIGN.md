@@ -18,7 +18,7 @@ The brief asks not to over-engineer, so the implementation is a single, cleanly 
                            │  serializers (validation, response shapes)
                            │  services    (write path: scoring, ingestion)
                            │  selectors   (read path: queries)
- Operators / dashboards ◀──GET──┘
+ Operators ◀── dashboard (/) ◀──GET──┘
 ```
 
 - **Synchronous ingestion.** A report is validated, scored and written in one database transaction, and the response includes the score. At this scale that's simplest and easy to reason about. Section 5 shows where a queue goes when that stops being enough.
@@ -63,6 +63,7 @@ Key decisions:
 | `GET /api/stations/unhealthy/?threshold=` | Stations with poor hygiene | Uses each station's *latest* report only: flagged if offline or below the threshold. Sorted worst first. Threshold is 0–100 and defaults to the config value. |
 | `GET /api/metrics/` | Total reports, average latency overall and per region | |
 | `GET /api/schema/`, `/api/docs/`, `/api/redoc/` | OpenAPI 3 spec, Swagger UI, ReDoc | Generated from code |
+| `GET /` | Dashboard | Static HTML/JS that uses only the JSON APIs above. It is a client of the API, not a second backend. |
 
 The design choices:
 
@@ -122,7 +123,7 @@ These run as a stream job (Kinesis plus Lambda or Flink) on the same report stre
 | Unit | Every scoring boundary, weights, threshold logic, settings override. Fast, no database. | `stations/tests/test_scoring.py` |
 | Integration | Full HTTP → service → PostgreSQL paths: ingestion, validation errors for each field, missing fields, late/out-of-order reports, 404s, recovered vs. unhealthy stations, custom and invalid thresholds, empty and per-region metrics, OpenAPI and doc pages | `stations/tests/test_api.py` |
 
-There are 61 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
+There are 65 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
 
 **Next layers:**
 - contract tests that diff the generated OpenAPI spec in CI

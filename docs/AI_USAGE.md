@@ -17,10 +17,11 @@ The project was built in segments. Each segment was a small, reviewable change w
 |---|---|---|
 | 1–7 | Project skeleton, models and migrations, ingestion API, hygiene scoring, latest-health / unhealthy / metrics endpoints, OpenAPI | Design by me; code mostly AI-drafted (ChatGPT / Claude chat), reviewed and integrated by me |
 | 8 | Configure pytest (`pytest.ini`) | AI-generated, reviewed |
-| 9 | Run and fix tests; expand from 5 to 61 (unit + integration) | AI-generated, reviewed |
+| 9 | Run and fix tests; expand from 5 to 65 (unit + integration) | AI-generated, reviewed |
 | 10 | Fix blank ReDoc page | AI-diagnosed in the browser, one-line fix |
 | 11–12 | Dockerfile, entrypoint, Compose for the full stack | AI-generated, reviewed and run |
 | 13–15 | README, design doc, this document | AI-drafted, human-edited |
+| — | Optional dashboard and `seed_demo` command | AI-generated; checked in a browser at desktop and phone width |
 | 16 | Final review and submission | Human |
 
 **Rough split of AI-written vs. human-written code:** in segments 1–7, about 70–80% of the code was first drafted by AI. The design decisions behind it were mine: the data model, the scoring formula and the code structure. For segments 8–16: roughly 85–90% of the lines were first written by AI, including all the test tables, Docker files and documentation. All of it was reviewed, run, and checked against the brief by a human.
@@ -31,6 +32,7 @@ The project was built in segments. Each segment was a small, reviewable change w
 - **Debugging.** The ReDoc page was blank with no server error. Claude Code opened the page in a browser and read the console (`Cannot use 'import.meta' outside a module`). It traced the cause to drf-spectacular's default `redoc@latest` CDN URL, which now serves an ES-module build, and pinned known-good versions. A human could find this too, but it would have taken longer.
 - **Boilerplate.** Dockerfile (non-root user, layer caching, collectstatic), Compose health-check wiring, `.gitignore` / `.dockerignore`, and the OpenAPI response annotations.
 - **Documentation structure.** Getting every bullet of the brief covered in the design document.
+- **The optional dashboard.** A single dependency-free page built on the existing APIs. Claude Code checked it in a browser and caught two problems a code review would miss: the layout overflowed at phone width, and an offline station scoring 60 had a green ("healthy") score badge.
 
 ## Where AI struggled or needed human refinement
 

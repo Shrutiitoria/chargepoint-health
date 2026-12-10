@@ -1,3 +1,4 @@
+from django.views.generic import TemplateView
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
@@ -122,3 +123,17 @@ class HealthMetricsView(APIView):
     )
     def get(self, request):
         return Response(get_health_metrics())
+
+
+class DashboardView(TemplateView):
+    """
+    Read-only HTML dashboard. All data is loaded in the browser from the
+    public JSON APIs above, so the page adds no new backend logic.
+    """
+
+    template_name = "stations/dashboard.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["threshold"] = get_hygiene_threshold()
+        return context

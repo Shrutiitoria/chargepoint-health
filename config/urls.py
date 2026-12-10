@@ -18,6 +18,8 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 
+from stations.views import DashboardView
+
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -25,6 +27,9 @@ from drf_spectacular.views import (
 )
 
 urlpatterns = [
+    # Lightweight HTML dashboard (reads the JSON APIs below)
+    path("", DashboardView.as_view(), name="dashboard"),
+
     path("admin/", admin.site.urls),
 
     # Application APIs

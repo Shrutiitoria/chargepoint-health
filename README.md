@@ -25,10 +25,19 @@ This starts PostgreSQL and the API. Migrations run automatically when the contai
 
 | URL | What |
 |---|---|
+| http://localhost:8000/ | Dashboard (flagged stations, metrics, station lookup) |
 | http://localhost:8000/api/docs/ | Swagger UI |
 | http://localhost:8000/api/redoc/ | ReDoc |
 | http://localhost:8000/api/schema/ | OpenAPI 3 schema (YAML) |
 | http://localhost:8000/admin/ | Django admin (create a user with `docker compose exec web python manage.py createsuperuser`) |
+
+Load demo data (40 stations across 4 regions, some degraded or offline) so the dashboard has something to show:
+
+```bash
+docker compose exec web python manage.py seed_demo
+```
+
+Add `--clear` to wipe existing data first, or `--stations` / `--reports` to change the size.
 
 Run the tests inside the container:
 
@@ -145,6 +154,17 @@ The score runs from 0 to 100 and is a weighted sum of three parts:
 
 A station has **poor hygiene** when its latest report is **offline**, or when that report's score is below the threshold (default 60). Offline is flagged on its own because connectivity carries only 40% of the weight. Without that rule, an offline station with perfect latency and zero errors would score exactly 60 and slip past the threshold. The score is computed once, when the report is ingested, and stored with it (see the design doc for why).
 
+## Dashboard
+
+The page at `/` is a small, dependency-free HTML/JS dashboard. It reads only the public JSON APIs above, so it adds no backend logic of its own:
+
+- KPI cards: flagged stations, how many of them are offline, total reports, average latency
+- the poor-hygiene list, with a threshold slider that re-queries `?threshold=`
+- average latency per region
+- station lookup: click a flagged row or type an ID to see its latest report
+
+It refreshes every 30 seconds and works in light and dark mode and at phone width.
+
 ## Project layout
 
 ```
@@ -154,10 +174,13 @@ stations/
   serializers.py        Input validation and response shapes
   services.py           Write side: scoring rules, report ingestion
   selectors.py          Read side: query logic (latest report, unhealthy, metrics)
-  views.py              Thin HTTP layer (APIView + OpenAPI annotations)
+  views.py              Thin HTTP layer (APIView + OpenAPI annotations), dashboard view
+  templates/stations/   dashboard.html (vanilla JS, calls the JSON APIs)
+  management/commands/  seed_demo: demo data through the real ingestion service
   tests/
     test_scoring.py     Unit tests for the scoring rules (no DB)
     test_api.py         Integration tests through HTTP and PostgreSQL
+    test_dashboard.py   Dashboard page and seed_demo command
 docs/                   Design document and AI usage notes
 Dockerfile, docker-compose.yml, docker-entrypoint.sh
 ```
