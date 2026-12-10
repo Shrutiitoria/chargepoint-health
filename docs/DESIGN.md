@@ -1,0 +1,175 @@
+# Station Health Service: Architecture & Design
+
+## 1. Goal and scope
+
+EV charging stations periodically send a health report: connectivity, latency, error count and firmware version. The service:
+
+- validates each report and stores it
+- computes a *network hygiene score* for it
+- exposes APIs to see the latest status of a station, list the stations with poor hygiene, and read aggregated metrics
+
+The brief asks not to over-engineer, so the implementation is a single, cleanly layered Django service. This document covers that service and how it would evolve to 100K+ stations on AWS.
+
+## 2. High-level architecture
+
+```
+ Stations ──HTTP POST──▶  Django REST API  ──▶  PostgreSQL
+                           │  views       (HTTP, OpenAPI)
+                           │  serializers (validation, response shapes)
+                           │  services    (write path: scoring, ingestion)
+                           │  selectors   (read path: queries)
+ Operators / dashboards ◀──GET──┘
+```
+
+- **Synchronous ingestion.** A report is validated, scored and written in one database transaction, and the response includes the score. At this scale that's simplest and easy to reason about. Section 5 shows where a queue goes when that stops being enough.
+- **Services and selectors.** Business rules live outside the views. `services.py` owns writes and the scoring rules. `selectors.py` owns read queries. Views only translate HTTP. As a result:
+  - the scoring rules are unit tested without HTTP or a database
+  - moving ingestion to a queue worker later means calling `create_health_report()` from a different entry point
+- **Score on write, not on read.** The score is computed once per report and stored. Reads such as "unhealthy stations" then become plain indexed queries, and each stored score stays reproducible even if the formula later changes. The trade-off is that changing the formula doesn't re-score history. A `score_version` column plus a backfill job would handle that if it ever matters.
+- **Configuration from the environment.** The secret key, debug flag, database and threshold all come from env vars (12-factor), so one image runs locally, in CI and on AWS.
+
+## 3. Data model
+
+```
+Station                            HealthReport
+─────────────────────────          ─────────────────────────────────────────
+id            bigint PK            id                   bigint PK
+station_id    varchar UNIQUE  1──* station_id           FK → Station
+region        varchar NULL, idx    timestamp            timestamptz   (measured at)
+created_at    timestamptz          connectivity_status  'online'|'offline'
+                                   latency_ms           float  CHECK >= 0
+                                   error_count          int    CHECK >= 0
+                                   firmware_version     varchar
+                                   hygiene_score        float  CHECK 0..100
+                                   created_at           timestamptz   (received at)
+
+Indexes: (station_id, timestamp DESC)   → "latest report per station"
+         (timestamp)                    → time-range queries / retention
+```
+
+Key decisions:
+
+- **Station vs. report.** Station identity and metadata (region) live separately from the append-only time series of reports. Stations are created automatically by their first report (`get_or_create`), so no separate registration step is needed.
+- **Integrity in the database, not just in Python.** Check constraints on latency, error count and score, the `online`/`offline` choices and the unique `station_id` hold even if some future code path skips the serializer.
+- **"Latest" means newest `timestamp`, not newest arrival.** Stations on flaky links send reports late. Ordering by `(timestamp DESC, id DESC)` means a late, older report never hides a newer one. A test covers this.
+- **`region` is optional.** The given payload has no region, but the brief asks for per-region metrics. I added an optional `region` field to the report, kept on the station. Stations without one appear under a `null` region. In production, region would come from a station registry rather than from the device.
+
+## 4. API design
+
+| Method & path | Purpose | Notes |
+|---|---|---|
+| `POST /api/health-reports/` | Ingest a report | `201` with `report_id` and `hygiene_score`. `400` with per-field errors. |
+| `GET /api/stations/{id}/health/` | Latest status | Includes `is_poor_hygiene`. `404` for an unknown station. |
+| `GET /api/stations/unhealthy/?threshold=` | Stations with poor hygiene | Uses each station's *latest* report only. Sorted worst first. Threshold is 0–100 and defaults to the config value. |
+| `GET /api/metrics/` | Total reports, average latency overall and per region | |
+| `GET /api/schema/`, `/api/docs/`, `/api/redoc/` | OpenAPI 3 spec, Swagger UI, ReDoc | Generated from code |
+
+The design choices:
+
+- resources are nouns
+- responses are explicit JSON with no bare lists, so fields such as `count` and `threshold` can be added without breaking clients
+- every response is annotated so the OpenAPI spec stays accurate
+
+**Scoring.** The score is a weighted sum: connectivity 40%, latency 30%, errors 30%. Latency and errors map through step functions to 0–100. A step function is easy to explain to NOC operators ("over 500 ms costs you"), and each boundary is unit tested.
+
+There is one known edge: an offline station that reports perfect latency and zero errors scores exactly 60, which is not *below* the default threshold, so it isn't flagged. In production I would treat `offline` as an automatic flag, independent of the score.
+
+**What I'd add next:**
+- pagination on the unhealthy list (cursor-based, since the list changes constantly)
+- time-window filters on metrics
+- `POST /api/health-reports/batch` for stations or gateways that buffer reports
+- a URL version prefix (`/api/v1/`)
+
+## 5. Scaling to 100K+ stations
+
+The load: 100K stations reporting once a minute is about 1,700 writes per second, or roughly 144M rows a day.
+
+1. **Separate ingestion from processing.** The API validates the report, puts it on a queue (SQS or Kinesis) and returns `202`. A pool of workers consumes the queue in batches, scores the reports and bulk-inserts them. This absorbs bursts, such as many stations reconnecting after an outage, and lets the API and the workers scale independently.
+2. **Keep a "current state" table.** Add `station_status(station_id PK, latest_report_id, latest_score, latest_timestamp, ...)`, updated by an upsert that only moves forward in time (`WHERE excluded.timestamp > station_status.timestamp`). "Latest health" and "unhealthy stations" then read 100K rows from a small table with an index on `latest_score`, instead of a correlated subquery over billions of rows. This is the most important change.
+3. **Partition the time series.** Partition `health_report` by time, daily or weekly (native Postgres partitioning or TimescaleDB). Retention becomes "drop the old partition", so no expensive `DELETE`s. Old partitions are archived to S3 as Parquet, for Athena or for training the anomaly-detection models.
+4. **Pre-aggregate metrics.** Workers maintain per-region, per-minute rollups, or a materialized view refreshed every minute. `/metrics` reads the rollups instead of scanning the raw table.
+5. **Scale reads.** Send reads to Aurora read replicas and cache hot endpoints in Redis or ElastiCache for a few seconds. The API stays stateless, so it scales out horizontally behind a load balancer.
+6. **Idempotency.** Queues deliver at least once, so a unique key on `(station_id, timestamp)` with `ON CONFLICT DO NOTHING` makes redelivered messages harmless.
+
+## 6. Extensions
+
+**Proactive alerting.** Alerting should trigger on *transitions*, not on every bad report. When a station's score crosses below the threshold (healthy → unhealthy), or it misses N expected reports (a "dead man's switch"), the worker publishes an event to EventBridge or SNS. Rules then route it to PagerDuty, Slack or a ticket. Debounce rules, such as "two consecutive bad reports" or "unhealthy for 5 minutes", plus deduplication keyed on station and condition, prevent alert storms. Fleet-wide alerts (for example "15% of us-west is offline") catch carrier or regional outages that per-station alerts would bury.
+
+**Anomaly detection.** I would start simple and explainable:
+- per-station rolling baselines (EWMA or z-score of latency and error rate) flag a station that is worse *than itself*, even when it still passes the fixed threshold
+- per-cohort comparisons, by region, firmware version and hardware model, catch problems such as "firmware 2.1.0 doubled error rates"
+
+These run as a stream job (Kinesis plus Lambda or Flink) on the same report stream and emit anomaly events into the alerting pipeline. Heavier ML, such as isolation forests or seasonal decomposition trained on the S3 archive, comes only once the simple rules show their limits.
+
+**Multi-region redundancy.**
+- Run the stateless API and workers active-active in two or more AWS regions behind Route 53 latency-based routing with health checks, so stations report to the nearest healthy region.
+- Use an Aurora Global Database: one writer region, read replicas in the others, and managed failover in under a minute.
+- Reports are buffered per region in SQS, so a database failover delays processing but loses no data.
+- For true multi-writer, partition ownership of stations by home region. Single-writer with fast failover is enough for this workload.
+
+## 7. Security
+
+- **Station authentication.** Stations should authenticate with mutual TLS using per-device certificates (AWS IoT Core / ACM Private CA), or with per-station API keys checked at API Gateway. The authenticated identity must match `station_id` in the body, so one station can't send reports for another. *Not implemented here:* the API is deliberately open, and authentication is set explicitly to "none" so the gap is visible rather than accidental.
+- **Operator access.** Use OIDC/SSO (for example Cognito federated with the corporate identity provider) with role-based access: read-only NOC roles vs. admin.
+- **Input.** All input is validated in serializers and again with database constraints. The ORM prevents SQL injection. Request-size limits and rate limiting per station and per IP (WAF / API Gateway throttling) protect against misbehaving firmware.
+- **Secrets and transport.** Secrets come from the environment, from Secrets Manager in AWS. Nothing is committed: `.env` is git-ignored and `.env.example` ships instead. TLS everywhere, the database is encrypted at rest (KMS), and the database sits in private subnets.
+- **Container.** The container runs as a non-root user from a slim base image. In CI, dependency and image scanning (pip-audit, ECR scanning or Trivy) runs alongside the tests.
+
+## 8. Testing strategy
+
+| Layer | What | Where |
+|---|---|---|
+| Unit | Every scoring boundary, weights, threshold logic, settings override. Fast, no database. | `stations/tests/test_scoring.py` |
+| Integration | Full HTTP → service → PostgreSQL paths: ingestion, validation errors for each field, missing fields, late/out-of-order reports, 404s, recovered vs. unhealthy stations, custom and invalid thresholds, empty and per-region metrics, OpenAPI and doc pages | `stations/tests/test_api.py` |
+
+There are 56 tests. They run against real PostgreSQL, not SQLite, so constraints and ordering behave exactly as in production.
+
+**Next layers:**
+- contract tests that diff the generated OpenAPI spec in CI
+- a k6 or Locust load test on ingestion before each scaling change
+- property-based tests (Hypothesis) to check the score always stays within 0–100
+
+## 9. CI/CD
+
+1. **On every pull request** (GitHub Actions):
+   - lint and format (ruff)
+   - `makemigrations --check`, so no missing migrations
+   - `pytest` against a PostgreSQL service container, with coverage
+   - `manage.py spectacular --validate`
+   - build the Docker image and scan it
+2. **On merge to main:**
+   - build and push the image to ECR, tagged with the git SHA
+   - deploy to staging (ECS Fargate) with migrations as a one-off task *before* the new version takes traffic
+   - smoke tests against staging
+3. **Production:** manual approval, then an ECS rolling or blue/green deploy (CodeDeploy). Automatic rollback triggers on failed health checks or a rising error rate in CloudWatch. Migrations must stay backward-compatible ("expand, then contract") so old and new versions can run side by side during the rollout.
+4. **Infrastructure:** defined as code (Terraform or CDK) in the same pipeline.
+
+## 10. AWS mapping
+
+| Concern | Local / this repo | AWS |
+|---|---|---|
+| Edge, auth, throttling | — | API Gateway (or ALB + WAF); IoT Core for mTLS device auth |
+| API service | gunicorn container | ECS Fargate service, autoscaled on CPU / request count |
+| Ingestion buffer | (synchronous) | SQS (or Kinesis Data Streams for ordered, replayable streams) |
+| Scoring workers | `services.create_health_report` | ECS worker service or Lambda consuming SQS in batches |
+| Database | PostgreSQL 17 | Aurora PostgreSQL (Global Database for multi-region), RDS Proxy |
+| Cache | — | ElastiCache (Redis) |
+| Alerting | — | EventBridge → SNS → PagerDuty / Slack |
+| Archive & analytics | — | S3 (Parquet) + Athena; SageMaker for heavier anomaly models |
+| Secrets & config | `.env` | Secrets Manager / SSM Parameter Store |
+| Observability | gunicorn access logs | CloudWatch logs, metrics and alarms; X-Ray / OpenTelemetry traces |
+
+## 11. AI-assisted development
+
+Full details are in [AI_USAGE.md](AI_USAGE.md). In summary:
+
+**Validating AI-generated code.** Nothing was accepted just because it looked plausible. Every AI change was:
+- run through the test suite against real PostgreSQL
+- checked with `makemigrations --check` and OpenAPI schema validation
+- exercised by hand against the running container (curl and the doc UIs)
+
+Each scoring weight and threshold was checked by hand-calculating the expected scores, which caught one claim that was subtly wrong: a statement in the README that offline stations are always flagged. They aren't (see §4).
+
+**How AI influenced the architecture.** AI was most useful as a fast sounding board and checklist for the "what would 100K stations need" discussion. Ideas such as the current-state table, idempotent upserts and partitioning are standard patterns that AI surfaced quickly. The decisions about what to *leave out* of the implementation, to stay inside the brief's "don't over-engineer", were mine.
+
+**Trade-offs.** AI is very fast for boilerplate: Docker files, serializers, parameterised test tables and documentation structure. It is weaker at knowing *this* environment. For example, the blank ReDoc page came from an unpinned CDN dependency (`redoc@latest`) that changed under the project. Finding that needed the browser console, not code generation. The risk with AI is volume: it is easy to accept more code than you understand. Keeping the design small and reviewing every diff was the countermeasure.

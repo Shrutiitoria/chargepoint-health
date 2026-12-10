@@ -1,0 +1,126 @@
+from django.conf import settings
+from django.db import transaction
+
+from .models import Station, HealthReport
+
+
+# Scoring configuration
+CONNECTIVITY_WEIGHT = 0.40
+LATENCY_WEIGHT = 0.30
+ERROR_WEIGHT = 0.30
+
+
+
+def calculate_latency_score(latency_ms):
+    """
+    Calculate score based on network latency.
+    """
+
+    if latency_ms <= 100:
+        return 100
+
+    elif latency_ms <= 200:
+        return 80
+
+    elif latency_ms <= 500:
+        return 50
+
+    elif latency_ms <= 1000:
+        return 20
+
+    return 0
+
+
+def calculate_error_score(error_count):
+    """
+    Calculate score based on error count.
+    """
+
+    if error_count == 0:
+        return 100
+
+    elif error_count <= 2:
+        return 80
+
+    elif error_count <= 5:
+        return 50
+
+    elif error_count <= 10:
+        return 20
+
+    return 0
+
+
+def calculate_hygiene_score(
+    connectivity_status,
+    latency_ms,
+    error_count
+):
+    """
+    Calculate overall network hygiene score (0-100).
+    """
+
+    connectivity_score = (
+        100 if connectivity_status == "online" else 0
+    )
+
+    latency_score = calculate_latency_score(latency_ms)
+
+    error_score = calculate_error_score(error_count)
+
+    final_score = (
+        connectivity_score * CONNECTIVITY_WEIGHT
+        + latency_score * LATENCY_WEIGHT
+        + error_score * ERROR_WEIGHT
+    )
+
+    return round(final_score, 2)
+
+
+@transaction.atomic
+def create_health_report(validated_data):
+
+    station_id = validated_data.pop("station_id")
+    region = validated_data.pop("region", None)
+
+    station, _ = Station.objects.get_or_create(
+        station_id=station_id
+    )
+
+    # Region is optional metadata; keep the most recent non-empty value.
+    if region and station.region != region:
+        station.region = region
+        station.save(update_fields=["region"])
+
+    # Calculate hygiene score before saving.
+    hygiene_score = calculate_hygiene_score(
+        connectivity_status=validated_data["connectivity_status"],
+        latency_ms=validated_data["latency_ms"],
+        error_count=validated_data["error_count"]
+    )
+
+    report = HealthReport.objects.create(
+        station=station,
+        hygiene_score=hygiene_score,
+        **validated_data
+    )
+
+    return report
+
+
+def get_hygiene_threshold():
+    return settings.HYGIENE_SCORE_THRESHOLD
+
+
+def is_poor_hygiene(score, threshold=None):
+    """
+    A station has poor hygiene when its score is below the threshold.
+    """
+
+    if score is None:
+        return False
+
+    if threshold is None:
+        threshold = get_hygiene_threshold()
+
+    return score < threshold

@@ -1,0 +1,11 @@
+Django==5.2.20
+djangorestframework==3.18.3
+drf-spectacular==0.30.0
+psycopg[binary]==3.3.10
+python-dotenv==1.2.4
+gunicorn==27.0.1
+whitenoise==6.12.0
+
+# Testing
+pytest==9.2.0
+pytest-django==4.14.0

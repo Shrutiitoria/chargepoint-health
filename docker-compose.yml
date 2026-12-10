@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:17
+    container_name: chargepoint-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-chargepoint}
+      POSTGRES_USER: ${DB_USER:-chargepoint_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-chargepoint_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    container_name: chargepoint-web
+    restart: unless-stopped
+    environment:
+      DB_NAME: ${DB_NAME:-chargepoint}
+      DB_USER: ${DB_USER:-chargepoint_user}
+      DB_PASSWORD: ${DB_PASSWORD:-chargepoint_password}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-real-deployments}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      HYGIENE_SCORE_THRESHOLD: ${HYGIENE_SCORE_THRESHOLD:-60}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
