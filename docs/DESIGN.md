@@ -98,27 +98,34 @@ The load: 100K stations reporting once a minute is about 1,700 writes per second
 
 ## 6. Extensions
 
-**Proactive alerting.** Alerting should trigger on *transitions*, not on every bad report. When a station's score crosses below the threshold (healthy → unhealthy), or it misses N expected reports (a "dead man's switch"), the worker publishes an event to EventBridge or SNS. Rules then route it to PagerDuty, Slack or a ticket. Debounce rules, such as "two consecutive bad reports" or "unhealthy for 5 minutes", plus deduplication keyed on station and condition, prevent alert storms. Fleet-wide alerts (for example "15% of us-west is offline") catch carrier or regional outages that per-station alerts would bury.
+None of this is built yet. It is how I would extend the service.
 
-**Anomaly detection.** I would start simple and explainable:
-- per-station rolling baselines (EWMA or z-score of latency and error rate) flag a station that is worse *than itself*, even when it still passes the fixed threshold
-- per-cohort comparisons, by region, firmware version and hardware model, catch problems such as "firmware 2.1.0 doubled error rates"
+**Proactive alerting: tell people when something goes wrong.**
+- **Alert when a station's state changes, not on every bad report.** Send an alert when a station goes from healthy to unhealthy, so people aren't flooded with repeats.
+- **Alert on silence too.** If a station stops sending reports, something is probably wrong, so raise an alert after a few missed reports.
+- **Send alerts where people will see them:** Slack, the on-call pager (PagerDuty) or a support ticket. On AWS, the alert would be passed along through EventBridge or SNS.
+- **Avoid alert spam.** Wait for a problem to last, for example two bad reports in a row or five minutes of trouble, before alerting. Don't send the same alert for the same station twice.
+- **Watch whole regions too.** If many stations in one region go offline together (say 15% of `us-west`), it is likely a wider outage, such as a network provider problem. Send one clear alert for the region instead of hundreds for single stations.
 
-These run as a stream job (Kinesis plus Lambda or Flink) on the same report stream and emit anomaly events into the alerting pipeline. Heavier ML, such as isolation forests or seasonal decomposition trained on the S3 archive, comes only once the simple rules show their limits.
+**Anomaly detection: spot unusual behavior early.** Start with simple rules that are easy to explain:
+- **Compare each station with its own normal.** If a station usually has 50 ms latency and suddenly has 300 ms, flag it, even if its score still passes.
+- **Compare groups of stations.** Group them by region, firmware version or hardware model. If, for example, every station on firmware 2.1.0 suddenly has twice as many errors, the new firmware is the likely cause.
 
-**Multi-region redundancy.**
-- Run the stateless API and workers active-active in two or more AWS regions behind Route 53 latency-based routing with health checks, so stations report to the nearest healthy region.
-- Use an Aurora Global Database: one writer region, read replicas in the others, and managed failover in under a minute.
-- Reports are buffered per region in SQS, so a database failover delays processing but loses no data.
-- For true multi-writer, partition ownership of stations by home region. Single-writer with fast failover is enough for this workload.
+These checks would run continuously on incoming reports (on AWS: Kinesis with Lambda) and feed into the same alerting described above. Machine learning comes later, only if the simple rules stop being good enough.
+
+**Multi-region redundancy: keep running if one AWS region fails.**
+- **Run the service in two or more AWS regions.** Each station sends its reports to the nearest region that is working (Route 53 routes the traffic).
+- **One main database, with copies in the other regions.** If the main one fails, a copy takes over in under a minute (Aurora Global Database).
+- **Hold incoming reports in a queue in each region (SQS).** If the database is briefly down, reports wait in line instead of being lost.
+- **Keep it simple.** Letting every region write to its own database is much more complex and isn't needed for this workload. One main database with fast switch-over is enough.
 
 ## 7. Security
 
 - **Station authentication.** Stations should authenticate with mutual TLS using per-device certificates (AWS IoT Core / ACM Private CA), or with per-station API keys checked at API Gateway. The authenticated identity must match `station_id` in the body, so one station can't send reports for another. *Not implemented here:* the API is deliberately open, and authentication is set explicitly to "none" so the gap is visible rather than accidental.
 - **Operator access.** Use OIDC/SSO (for example Cognito federated with the corporate identity provider) with role-based access: read-only NOC roles vs. admin.
-- **Input.** All input is validated in serializers and again with database constraints. The ORM prevents SQL injection. Request-size limits and rate limiting per station and per IP (WAF / API Gateway throttling) protect against misbehaving firmware.
+- **Input.** All input is validated in serializers and again with database constraints. The ORM prevents SQL injection. *Not implemented here:* in production, request-size limits and rate limiting per station and per IP (WAF / API Gateway throttling) would protect against misbehaving firmware.
 - **Secrets and transport.** Secrets come from the environment, from Secrets Manager in AWS. Nothing is committed: `.env` is git-ignored and `.env.example` ships instead. TLS everywhere, the database is encrypted at rest (KMS), and the database sits in private subnets.
-- **Container.** The container runs as a non-root user from a slim base image. In CI, dependency and image scanning (pip-audit, ECR scanning or Trivy) runs alongside the tests.
+- **Container.** The container runs as a non-root user from a slim base image. *Not implemented yet:* dependency and image scanning (pip-audit, ECR scanning or Trivy) would run in CI alongside the tests (see §9).
 
 ## 8. Testing strategy
 
